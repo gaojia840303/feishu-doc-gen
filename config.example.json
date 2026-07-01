@@ -1,0 +1,14 @@
+{
+  "project_key": "yqslyjy002",
+  "feishu_project": {
+    "base_url": "https://project.feishu.cn",
+    "plugin_id": "MII_xxx",
+    "plugin_secret": "your_plugin_secret",
+    "project_key": "yqslyjy002",
+    "user_key": "your_user_key"
+  },
+  "defaults": {
+    "folder_token": "",
+    "doc_title_template": "{item_name} - 报店资料"
+  }
+}

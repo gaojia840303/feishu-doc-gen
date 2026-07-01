@@ -1,0 +1,191 @@
+# feishu-doc-gen Handoff
+
+## Version
+
+- Current version: V1
+- Version date: 2026-07-01
+- GitHub repository: `gaojia840303/feishu-doc-gen`
+- Rule: every version refresh must update this handoff document in the same change.
+
+## Project Goal
+
+Generate Feishu/Lark "报店资料" documents from Feishu Project/Meegle SKU work items.
+
+The V1 target is a usable generator for the brand/product store submission template:
+
+- Pull SKU fields from Meegle.
+- Create a Feishu docx document through `lark-cli`.
+- Render text sections, quote containers, embedded Sheets, price tables, and product information.
+- Place mapped SKU images into the correct embedded Sheet cells instead of appending loose images at the end of the document.
+
+## Important Local Tools
+
+The local environment has these globally available skills/tools:
+
+- Meegle CLI: `C:\Users\YQSL\.codex\skills\meegle\bin\meegle.exe`
+- Lark CLI: `C:\Users\YQSL\.codex\skills\lark-shared\lark-cli.exe`
+- Preferred Python runtime in Codex desktop:
+  `C:\Users\YQSL\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe`
+
+Use the lark-shared default app/profile. Do not initialize `lark-cli` from this project's local `config.json`.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `SKILL.md` | Skill instructions and usage reference. Some embedded source snippets may lag behind code and should be refreshed later. |
+| `agent_handoff.md` | This handoff. Must be updated with each version refresh. |
+| `config.example.json` | Safe example configuration for GitHub. |
+| `config.json` | Local private configuration only. Ignored by git and must not be uploaded. |
+| `crypt_config.sh` | Optional helper for encrypting/decrypting local config. |
+| `feishu_client.py` | Feishu Project, Meegle, and Lark document/sheet client code. |
+| `feishu_project_to_doc.py` | Main generator CLI and template rendering flow. |
+| `templates.json` | Current block-list template definitions. |
+
+## V1 Capabilities
+
+### Data
+
+- Supports `MeegleProjectClient` for work item metadata and full field retrieval.
+- Supports fallback paths for local Meegle and Lark CLI binaries on Windows.
+- Extracts product/factory fields from SKU work item fields.
+- Parses image markdown values from Meegle fields.
+
+### Document Creation
+
+- Creates Feishu docx documents with the current user's Lark identity.
+- Supports heading, text, description, divider, field, missing field, quote container, and embedded Sheet blocks.
+- Keeps the price table in the latest template because the current reference template includes "价盘（必填）".
+
+### Embedded Sheet Tables
+
+V1 added the table visual layer:
+
+- Header style: bold, centered, light background.
+- General alignment for table ranges.
+- Column width control through Sheets v2 `dimension_range`.
+- Row height control through Sheets v2 `dimension_range`.
+- Cell merges through Sheets v2 `merge_cells`.
+- Image insertion into exact cells through `lark-cli sheets +write-image`.
+
+Template fields now support:
+
+```json
+{
+  "type": "sheet_table",
+  "rows": [["header"], ["image row"], ["note row"]],
+  "visual_table": true,
+  "column_widths": 135,
+  "row_heights": {"2": 165, "3": 70},
+  "merge_last_row": true,
+  "merges": ["A3:I3"],
+  "images": [
+    {"field": "field_xxxxxx", "cell": "A2", "label": "image label"}
+  ]
+}
+```
+
+### Current Image Mapping
+
+Fully mapped in V1:
+
+- 单瓶证件照:
+  - `field_35fec5` -> `A2` 产品证件照 正面
+  - `field_015a6f` -> `B2` 产品证件照 侧面
+  - `field_6f4091` -> `C2` 产品证件照 背面
+  - `field_34d58c` -> `D2` 上半部分
+  - `field_4f7b51` -> `E2` 下半部分
+  - `field_d70e83` -> `F2` 产品证件照 顶面
+  - `field_0043bc` -> `G2` 单瓶生产日期
+  - `field_4ba57a` -> `H2` 膜包生产日期
+  - `field_b01f43` -> `I2` 瓶底图
+
+Partially mapped in V1:
+
+- 外箱证件照:
+  - `field_6299f7` -> `A2` 箱+瓶
+  - `field_76bbef` -> `B2` 膜包+瓶
+  - `field_93be28` -> `C2` 正面
+
+Other visual tables currently have formatting/merge support but still need full image field mapping.
+
+## Validation
+
+V1 was validated with SKU:
+
+- SKU URL: `https://project.feishu.cn/yqslyjy002/sku/detail/6995659115`
+- Project key: `yqslyjy002`
+- Work item type: `6822b1a05acca3d6907f569f`
+- Work item ID: `6995659115`
+
+Useful generated documents:
+
+- Minimal table demo:
+  `https://bytedance.feishu.cn/docx/CcmRd30hUo6jObxwiK0c8YdknUc`
+- Full V1 test document:
+  `https://bytedance.feishu.cn/docx/AUE0d5ZNJohVnhxI0e1cHhoKnVh`
+
+Confirmed on the full V1 test document:
+
+- The document contains embedded Sheet references.
+- The 单瓶证件照 table row 2 reads back as `embed-image` objects.
+- The generated document markdown has no loose image tags appended at the end.
+- Visual tables include merge metadata where configured.
+
+Validation commands:
+
+```powershell
+& 'C:\Users\YQSL\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' -m py_compile feishu_client.py feishu_project_to_doc.py
+
+@'
+import json
+from pathlib import Path
+json.loads(Path('templates.json').read_text(encoding='utf-8'))
+print('templates.json ok')
+'@ | & 'C:\Users\YQSL\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' -
+```
+
+Generation command:
+
+```powershell
+& 'C:\Users\YQSL\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' .\feishu_project_to_doc.py `
+  --template brand-store-submission-v2 `
+  --work-item-type 6822b1a05acca3d6907f569f `
+  --ids 6995659115 `
+  --meegle `
+  --verbose
+```
+
+## Security Notes
+
+- Do not commit `config.json`, `config.json.enc`, `.app_info`, auth tokens, local profiles, or generated archives.
+- `config.example.json` is safe to commit.
+- If adding publishing notes, never paste real SkillHub tokens, Feishu app secrets, plugin secrets, or user tokens into this file.
+
+## Known Gaps After V1
+
+1. Remaining image mappings:
+   - Complete mappings for 膜包证件照, 尺寸图, 标签展开图, 场景图, 详情单图, 完整详情页长图.
+
+2. Product information layout:
+   - The latest reference template uses a native docx `lark-table` for 产品信息.
+   - V1 still renders this section as an embedded Sheet.
+   - Next version should implement native docx table rendering or a closer equivalent.
+
+3. Template parity:
+   - Some reference template mentions and rich text links are currently rendered as plain text descriptions.
+
+4. SKILL.md freshness:
+   - Some embedded code snippets in `SKILL.md` may be older than the implementation.
+   - Future versions should either refresh them or reduce embedded source snippets.
+
+5. Automated regression:
+   - Add a lightweight dry-run or mocked test path for template parsing and image mapping without creating Feishu documents.
+
+## Suggested Next Version
+
+V2 should focus on visual parity:
+
+- Finish all image field mappings.
+- Convert 产品信息 to native docx table format with proper column widths, bold labels, centered left column, and factory information row span.
+- Add a template audit command that compares configured image cells against actual SKU image fields.

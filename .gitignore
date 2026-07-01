@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local credentials and encrypted local config should not be committed.
+config.json
+config.json.enc
+.app_info/
+
+# Generated local artifacts.
+*.zip
+*.log
