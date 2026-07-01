@@ -10,19 +10,19 @@
       "blocks": [
         {"type": "h1", "content": "一、产品介绍"},
         {"type": "h2", "content": "产品手册（可对外）"},
-        {"type": "description", "content": "填写pdf文件"},
+        {"type": "field", "key": "field_1b4e81", "label": "产品手册（可对外）"},
         {"type": "h2", "content": "产品定位与品类市场表现"},
         {"type": "sheet_table", "rows": [
-          ["上市背景", null],
-          ["品类市场表现", null],
-          ["产品定位", {"field": "field_8ae956"}, "1-1产品属性定位："],
-          [null, {"field": "field_d36afe"}, "1-2市场生意定位："],
-          [null, {"field": "field_7548db"}, "1-3品牌传播定位："],
+          ["上市背景", null, null],
+          ["品类市场表现", "品类市场表现", {"field": "field_9d6da5"}],
+          ["产品定位", "1-1产品属性定位：", {"field": "field_8ae956"}],
+          [null, "1-2市场生意定位：", {"field": "field_d36afe"}],
+          [null, "1-3品牌传播定位：", {"field": "field_7548db"}],
           ["目标用户", "通用性", null],
-          [null, {"field": "field_a75713"}, "电商人群选项（多选）：新锐白领\\资深中产\\精致妈妈\\Z世代\\小镇青年\\都市银发\\小镇中老年\\都市蓝领"],
+          [null, "电商人群选项（多选）：新锐白领\\资深中产\\精致妈妈\\Z世代\\小镇青年\\都市银发\\小镇中老年\\都市蓝领", {"field": "field_a75713"}],
           ["产品卖点", "宣称卖点", null],
           [null, "指标卖点", null],
-          ["饮用场景", {"field": "field_daefbd"}, "饮用场景"]
+          ["饮用场景", "饮用场景", {"field": "field_daefbd"}]
         ]},
         {"type": "h2", "content": "产品优势"},
         {"type": "field", "key": "field_2fb319", "label": "核心竞品"},
@@ -32,7 +32,7 @@
         {"type": "quote_container", "content": "注：如有不同口味、规格，需要分别提供。"},
         {"type": "sheet_table", "rows": [
           [{"value": "序号"}, {"value": "SKU名称"}, {"value": "SKU编码"}, {"value": "品牌名称"}, {"value": "系列特性"}, {"value": "产品条码"}, {"value": "规格"}, {"value": "库存单位"}, {"value": "P201-传统零售价"}, {"value": "P202-大卖场零售价"}, {"value": "P203-CVS零售价"}, {"value": "P205-餐饮终端零售价"}, {"value": "P301-建议零售促销价"}, {"value": "P101-经销商价"}, {"value": "P102-分销商价"}, {"value": "P103-批发商价"}, {"value": "P104-终端供货价"}],
-          [{"value": "1"}, {"field": "name"}, {"field": "field_48d32d"}, {"field": "field_16b2a6"}, {"field": "field_d41116"}, {"field": "field_e947e6"}, {"field": "field_357d97"}, {"field": "field_edb7cc"}, {"field": "field_e832ca"}, {"field": "field_00092d"}, {"field": "field_877e0c"}, null, null, {"field": "field_edbe63"}, {"field": "field_97958f"}, {"field": "field_ee4a0d"}, {"field": "field_243683"}],
+          [{"value": "1"}, {"field": "name"}, {"field": "field_48d32d"}, {"field": "field_16b2a6"}, {"field": "field_d41116"}, {"field": "field_e947e6"}, {"field": "field_357d97"}, {"field": "field_edb7cc"}, {"field": "field_e832ca"}, {"field": "field_00092d"}, {"field": "field_877e0c"}, {"field": "field_1c9ade"}, {"field": "field_d5315e"}, {"field": "field_edbe63"}, {"field": "field_97958f"}, {"field": "field_ee4a0d"}, {"field": "field_243683"}],
           [{"value": "2"}, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]
         ]},
         {"type": "empty"},
@@ -58,7 +58,7 @@
           {"field": "field_34d58c", "cell": "D2", "label": "上半部分"},
           {"field": "field_4f7b51", "cell": "E2", "label": "下半部分"},
           {"field": "field_d70e83", "cell": "F2", "label": "产品证件照 顶面"},
-          {"field": "field_0043bc", "cell": "G2", "label": "单瓶生产日期"},
+          {"field": "field_8b6a80", "cell": "G2", "label": "单瓶生产日期"},
           {"field": "field_4ba57a", "cell": "H2", "label": "膜包生产日期"},
           {"field": "field_b01f43", "cell": "I2", "label": "瓶底图"}
         ]},
@@ -78,7 +78,11 @@
         "images": [
           {"field": "field_6299f7", "cell": "A2", "label": "箱+瓶"},
           {"field": "field_76bbef", "cell": "B2", "label": "膜包+瓶"},
-          {"field": "field_93be28", "cell": "C2", "label": "正面"}
+          {"field": "field_93be28", "cell": "C2", "label": "正面"},
+          {"field": "field_3b7f40", "cell": "D2", "label": "侧面A"},
+          {"field": "field_28977c", "cell": "E2", "label": "侧面B"},
+          {"field": "field_6db5c9", "cell": "F2", "label": "背面"},
+          {"field": "field_ce99be", "cell": "G2", "label": "顶部"}
         ]},
         {"type": "h2", "content": "膜包证件照"},
         {"type": "description", "content": "尺寸：1500X1500PX"},
@@ -92,7 +96,12 @@
         "visual_table": true,
         "column_widths": 120,
         "row_heights": {"2": 165, "3": 100},
-        "merges": ["A3:D3", "E3:G3", "H3:L3"]},
+        "merges": ["A3:D3", "E3:G3", "H3:L3"],
+        "images": [
+          {"field": "field_73d13a", "cell": "A2", "label": "膜包正面"},
+          {"field": "field_b42fb6", "cell": "B2", "label": "膜包侧面"},
+          {"field": "field_d2f6ed", "cell": "C2", "label": "膜包背面"}
+        ]},
         {"type": "h2", "content": "尺寸图"},
         {"type": "description", "content": "尺寸：1500X1500PX"},
         {"type": "description", "content": "格式：PNG+JPG"},
@@ -104,7 +113,12 @@
         ],
         "visual_table": true,
         "row_heights": {"2": 165, "3": 60},
-        "merge_last_row": true},
+        "merge_last_row": true,
+        "images": [
+          {"field": "field_f9ed98", "cell": "A2", "label": "尺寸图-单瓶"},
+          {"field": "field_e106a1", "cell": "B2", "label": "尺寸图-外箱"},
+          {"field": "field_800c1a", "cell": "C2", "label": "尺寸图-膜包"}
+        ]},
         {"type": "h2", "content": "标签展开图"},
         {"type": "sheet_table", "rows": [
           ["单瓶", "外箱", "膜包"],
@@ -113,7 +127,12 @@
         ],
         "visual_table": true,
         "row_heights": {"2": 165, "3": 60},
-        "merge_last_row": true},
+        "merge_last_row": true,
+        "images": [
+          {"field": "field_25bba4", "cell": "A2", "label": "标签展开图-单瓶"},
+          {"field": "field_3c95e9", "cell": "B2", "label": "标签展开图-外箱"},
+          {"field": "field_facc38", "cell": "C2", "label": "标签展开图-膜包"}
+        ]},
         {"type": "h2", "content": "场景图"},
         {"type": "description", "content": "尺寸：1500X1500PX"},
         {"type": "description", "content": "格式：PNG+JPG"},
@@ -126,7 +145,13 @@
         ],
         "visual_table": true,
         "row_heights": {"2": 165, "4": 100},
-        "merge_last_row": true},
+        "merge_last_row": true,
+        "images": [
+          {"field": "field_e4056b", "cell": "A2", "label": "单瓶倒液体"},
+          {"field": "field_f54495", "cell": "C2", "label": "箱装倒液体"},
+          {"field": "field_28e3f4", "cell": "D2", "label": "产品与杯子"},
+          {"field": "field_7cbb4c", "cell": "E2", "label": "真实场景"}
+        ]},
         {"type": "h2", "content": "详情单图"},
         {"type": "description", "content": "尺寸：750X高度单张不超过1000PX"},
         {"type": "description", "content": "格式：PNG+JPG"},
@@ -138,11 +163,28 @@
         ],
         "visual_table": true,
         "row_heights": {"2": 165, "3": 80},
-        "merge_last_row": true},
+        "merge_last_row": true,
+        "images": [
+          {"field": "field_989cc9", "cell": "A2", "label": "详情单图-主K"},
+          {"field": "field_d2dcd7", "cell": "B2", "label": "详情单图-口味"},
+          {"field": "field_39ec85", "cell": "C2", "label": "详情单图-干净配料表"},
+          {"field": "field_e106a1", "cell": "D2", "label": "详情单图-营养信息"},
+          {"field": "field_28cef4", "cell": "E2", "label": "详情单图-场景图"},
+          {"field": "field_fea73b", "cell": "F2", "label": "详情单图-基本信息"},
+          {"field": "field_b84e4c", "cell": "G2", "label": "详情单图-品牌故事"}
+        ]},
         {"type": "h2", "content": "完整详情页长图"},
         {"type": "description", "content": "完整商详长图"},
         {"type": "description", "content": "格式：JPG+分层psd"},
-        {"type": "empty"},
+        {"type": "sheet_table", "rows": [
+          ["完整详情页长图"],
+          [null]
+        ],
+        "visual_table": true,
+        "row_heights": {"2": 400},
+        "images": [
+          {"field": "field_fe8563", "cell": "A2", "label": "完整详情页长图"}
+        ]},
         {"type": "h1", "content": "三、样品供应"},
         {"type": "description", "content": "提供时间：上市前65天"},
         {"type": "description", "content": "待提供模版"},
@@ -162,10 +204,7 @@
           [{"value": "箱条码"}, {"field": "field_e947e6"}],
           [{"value": "瓶条码"}, {"field": "field_323255"}],
           [{"value": "金蝶编码（终端版）"}, {"field": "field_e28ef0"}],
-          [{"value": "工厂名称"}, {"field": "field_8cd215"}],
-          [{"value": "生产许可证"}, {"field": "field_d0221d"}],
-          [{"value": "产地"}, {"field": "field_480c21"}],
-          [{"value": "工厂地址"}, {"field": "field_5b7103"}],
+          [{"value": "工厂信息"}, {"fields": ["field_8cd215", "field_d0221d", "field_480c21", "field_5b7103"]}],
           [{"value": "执行标准"}, {"field": "field_89f6a1"}],
           [{"value": "配料表"}, {"field": "field_35a342"}],
           [{"value": "注意事项"}, {"field": "field_d93dd6"}],
@@ -177,27 +216,28 @@
         {"type": "description", "content": "请自行登录检验报告服务平台进行查询"},
         {"type": "description", "content": "（报告统一出口为食安品保，平台内找不到的、或者有时间/工厂等其他要求的，可参考资料产品报告【型检、批检】&工厂资质或找@杨丽颖 咨询）"},
         {"type": "h2", "content": "营养成分检测报告"},
-        {"type": "missing_field", "label": "营养成分检测报告"},
+        {"type": "field", "key": "field_1e1dd7", "label": "营养成分检测报告"},
         {"type": "h2", "content": "标签检测报告"},
-        {"type": "missing_field", "label": "标签检测报告"},
+        {"type": "field", "key": "field_af98ac", "label": "标签检测报告"},
         {"type": "h2", "content": "热检报告（如有）"},
         {"type": "description", "content": "提供时间：上市前40天"},
         {"type": "description", "content": "提供要求：基础提供65度及50度热检报告"},
+        {"type": "field", "key": "field_591e25", "label": "热检报告"},
         {"type": "h2", "content": "其它检测报告（根据产品特性）"},
-        {"type": "missing_field", "label": "其它检测报告"},
+        {"type": "field", "key": "field_4289c4", "label": "其它检测报告/条码证"},
         {"type": "h1", "content": "六、工厂资质"},
         {"type": "h2", "content": "营业执照及食品经营许可证"},
-        {"type": "missing_field", "label": "营业执照及食品经营许可证"},
+        {"type": "field", "key": "field_36495c", "label": "营业执照及食品经营许可证"},
         {"type": "h2", "content": "工厂食品生产许可证"},
-        {"type": "missing_field", "label": "工厂食品生产许可证"},
+        {"type": "field", "key": "field_81e254", "label": "工厂食品生产许可证"},
         {"type": "h2", "content": "工厂营业执照"},
-        {"type": "missing_field", "label": "工厂营业执照"},
+        {"type": "field", "key": "field_36495c", "label": "工厂营业执照"},
         {"type": "empty"},
         {"type": "h1", "content": "七、补充材料"},
         {"type": "h2", "content": "物料设计详见："},
-        {"type": "description", "content": "品牌设计管理一张表"},
+        {"type": "field", "key": "field_e243aa", "label": "品牌设计管理一张表"},
         {"type": "h2", "content": "迭代函（如有）："},
-        {"type": "missing_field", "label": "迭代函"}
+        {"type": "field", "key": "field_615654", "label": "迭代函"}
       ]
     }
   ],

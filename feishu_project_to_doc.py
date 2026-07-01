@@ -108,6 +108,27 @@ def _get_field(fields: dict, fk: str) -> Any:
     if fk == "field_449974" and fields.get("field_e7f6e1"):
         logger.debug("字段 'field_449974' 回退到内包装 'field_e7f6e1'")
         return fields["field_e7f6e1"]
+    fallback_fields = {
+        "field_5e61d5": "field_10c3f7",  # 产品品类
+        "field_35a342": "field_6fc930",  # 配料表/原料清单
+        "field_8cd215": "field_682285",  # 工厂名称/受委托方
+        "field_9a7d33": "field_fe360a",  # 储存温度
+        "field_b6f9dd": "field_77233e",  # 毛重
+        "field_e28ef0": "field_a23901",  # 金蝶编码
+        "field_e947e6": "field_4e758d",  # 箱条码/69码
+        "field_b6fb24": "field_edb7cc",  # 保质期
+        "field_449974": "field_83a800",  # 包装材质
+        "field_e832ca": "field_275004",  # P201
+        "field_00092d": "field_c86476",  # P202
+        "field_877e0c": "field_7636ae",  # P203
+        "field_97958f": "field_e056b8",  # P102
+        "field_ee4a0d": "field_28ad1e",  # P103
+        "field_243683": "field_60f842",  # P104
+    }
+    fallback_key = fallback_fields.get(fk)
+    if fallback_key and fields.get(fallback_key):
+        logger.debug("字段 '%s' 回退到 '%s'", fk, fallback_key)
+        return fields[fallback_key]
     return None
 
 
@@ -199,7 +220,53 @@ def _extract_clean_download_url(value: Any) -> Optional[str]:
     """
     if not value:
         return None
+    if isinstance(value, list):
+        for item in value:
+            clean = _extract_clean_download_url(item)
+            if clean:
+                return clean
+        return None
+    if isinstance(value, dict):
+        if value.get("url"):
+            return str(value["url"])
+        for key in ("doc", "doc_html", "doc_text", "text", "value"):
+            clean = _extract_clean_download_url(value.get(key))
+            if clean:
+                return clean
+        return None
     m = re.search(r'!\[\]\((https?://[^)]+)\)', str(value))
+    if m:
+        return m.group(1)
+    m = re.search(r'"src"\s*:\s*"(https?://[^"]+)"', str(value))
+    if m:
+        return m.group(1).replace("\\/", "/")
+    m = re.search(r'\bsrc=["\'](https?://[^"\']+)["\']', str(value))
+    if m:
+        return m.group(1)
+    return None
+
+
+def _extract_image_uuid(value: Any) -> Optional[str]:
+    if not value:
+        return None
+    if isinstance(value, list):
+        for item in value:
+            uuid = _extract_image_uuid(item)
+            if uuid:
+                return uuid
+        return None
+    if isinstance(value, dict):
+        for key in ("uuid", "doc", "doc_html", "doc_text", "text", "value"):
+            if key == "uuid" and value.get(key):
+                return str(value[key])
+            uuid = _extract_image_uuid(value.get(key))
+            if uuid:
+                return uuid
+        return None
+    m = re.search(r'"uuid"\s*:\s*"([0-9A-Fa-f-]{20,})"', str(value))
+    if m:
+        return m.group(1)
+    m = re.search(r'\buuid=["\']([0-9A-Fa-f-]{20,})["\']', str(value))
     if m:
         return m.group(1)
     return None
@@ -268,6 +335,47 @@ def resolve_field_display(field_value: Any) -> str:
                 return str(field_value[key])
         return json.dumps(field_value, ensure_ascii=False)
     return str(field_value)
+
+
+def extract_file_links(field_value: Any) -> list[tuple[str, str]]:
+    """Extract file/link display pairs from Meegle file and URL fields."""
+    links: list[tuple[str, str]] = []
+    if not field_value:
+        return links
+    if isinstance(field_value, str):
+        if field_value.startswith(("http://", "https://")):
+            return [("链接", field_value)]
+        return links
+    if isinstance(field_value, list):
+        for item in field_value:
+            links.extend(extract_file_links(item))
+        return links
+    if isinstance(field_value, dict):
+        url = field_value.get("url") or field_value.get("link")
+        name = (
+            field_value.get("name")
+            or field_value.get("display_name")
+            or field_value.get("title")
+            or field_value.get("file_name")
+            or "附件"
+        )
+        if url:
+            return [(str(name), str(url))]
+        for key in ("value", "text", "doc_text"):
+            links.extend(extract_file_links(field_value.get(key)))
+        return links
+    return links
+
+
+def build_field_value_blocks(label: str, raw_value: Any, display: str) -> list[dict]:
+    """Build text blocks for scalar, attachment, and link fields."""
+    links = extract_file_links(raw_value)
+    if links:
+        blocks = [FeishuDocClient.label_block(label, "")]
+        for name, url in links:
+            blocks.append(FeishuDocClient.text_block(f"- {name}: {url}"))
+        return blocks
+    return [FeishuDocClient.label_block(label, display)]
 
 
 def build_blocks_from_sections(
@@ -364,7 +472,7 @@ def build_blocks_from_item(
                 # 纯图片字段，跳过（主循环会自动嵌入真实图片）
                 pass
             else:
-                blocks.append(FeishuDocClient.label_block(label, display))
+                blocks.extend(build_field_value_blocks(label, raw_value, display))
 
         elif btype == "empty":
             blocks.append(FeishuDocClient.text_block(""))
@@ -402,6 +510,17 @@ def resolve_cell(cell: Any, fields: dict, valid_field_keys: set = None) -> str:
     if isinstance(cell, str):
         return cell
     if isinstance(cell, dict):
+        if "fields" in cell:
+            parts = []
+            labels = cell.get("labels") or {}
+            separator = cell.get("separator", "\n")
+            for fk in cell.get("fields", []):
+                raw = _get_field(fields, fk)
+                display = resolve_field_display(raw)
+                if display:
+                    label = labels.get(fk, "")
+                    parts.append(f"{label}{display}" if label else display)
+            return separator.join(parts)
         if "field" in cell:
             fk = cell["field"]
             raw = _get_field(fields, fk)
@@ -448,6 +567,7 @@ def build_sheet_table_image_specs(table_def: dict, fields: dict) -> list[dict]:
                 "field": field_key,
                 "cell": cell,
                 "url": clean_url,
+                "uuid": _extract_image_uuid(raw),
                 "label": image_def.get("label", field_key),
             })
         else:
@@ -564,6 +684,8 @@ def main():
     parser.add_argument("--work-item-type", "-w",
                         help="工作项类型 (story/issue/version)")
     parser.add_argument("--ids", "-i", help="工作项 ID，逗号分隔")
+    parser.add_argument("--doc-id", default=None,
+                        help="复用并覆盖写入已有飞书 docx 文档 ID（仅支持单个工作项）")
     parser.add_argument("--config", "-c", default=None, help="配置文件路径")
     parser.add_argument("--templates", "-tf", default=None, help="模板文件路径")
     parser.add_argument("--list-templates", action="store_true",
@@ -659,6 +781,9 @@ def main():
     if not items:
         logger.warning("未找到任何工作项")
         sys.exit(0)
+    if args.doc_id and len(items) != 1:
+        logger.error("--doc-id 覆盖模式仅支持单个工作项")
+        sys.exit(1)
 
     logger.info("获取到 %d 个工作项", len(items))
 
@@ -708,7 +833,12 @@ def main():
                 item_name=item_title,
             )
 
-            doc_id = doc_client.create_document(doc_title, folder_token)
+            if args.doc_id:
+                doc_id = args.doc_id
+                logger.info("复用已有文档并覆盖内容: %s", doc_id)
+                doc_client.clear_document(doc_id)
+            else:
+                doc_id = doc_client.create_document(doc_title, folder_token)
 
             if is_block_format:
                 # 新版：逐块处理，表格插入到正确位置
@@ -735,6 +865,7 @@ def main():
                                 image_specs=image_specs,
                                 project_key=project_key_for_img,
                                 work_item_id=str(item_id),
+                                work_item_type=work_item_type,
                             )
                     elif btype == "quote_container":
                         # 需要两步 API 交互：先创建容器，再添加子 block

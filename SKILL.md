@@ -1,6 +1,6 @@
 ---
 name: feishu-doc-gen
-version: V1
+version: V2
 description: 从飞书项目（Meegle）抓取工作项字段值，按模板排版生成飞书文档。支持 Sheet 嵌入表格、quote_container 引用样式容器、图片嵌入。
 metadata:
   checks:
@@ -609,3 +609,14 @@ if batch:
 | 2.0 | 2026-06 | **block_list 格式**：支持 Sheet 嵌入表格、per-cell 字段引用、callout/图片占位、表格精确定位、空值 vs 缺失区分 |
 | 2.1 | 2026-06 | **quote_container**：支持 type 34 引用样式容器；**empty**：空行间距；替换 dividers 为 empty 以匹配模板；价盘表头 SKU名称 修正 |
 | 2.2 | 2026-06 | **图片嵌入**：meegle 下载 → 上传占位块 → replace_image 三步 pipeline；MeegleProjectClient 替代 Plugin API 认证；工厂信息智能拆分 |
+
+### 2026-07 报店资料生成规则补充
+
+- 第一部分「产品定位与品类市场表现」中，若存在第二层标题，第二层才是要填值的字段；一级标题只作为结构标题。
+- 第二部分「产品视觉」中，尺寸图和标签展开图表格结构相同，但字段需区分映射：尺寸图使用“尺寸图-*”，标签展开图使用“标签展开图-*”。
+- 第四部分「产品信息」中，工厂名称、生产许可证、产地、工厂地址在模板里是一个整体单元格；生成时从四个飞书项目字段取值，并按顺序合并到同一单元格。
+- 飞书项目富文本图片需要查询时打开 `expand.need_multi_text`，从 `doc/doc_html` 里提取图片 `src` 和 `uuid`。下载优先使用 Meegle MCP `get_download_url`；若用户授权过期，可使用 plugin-only `meegle-cli attachment download --uuid` 兜底。
+- `sheet_table.images` 的图片应写入对应表格单元格；不要把模板内已映射图片统一追加到文档末尾。
+- 若用户要求在同一个 demo 文档上迭代，使用 `--doc-id <docx_token>` 覆盖写入已有文档；不要重复创建测试文档。
+- 飞书项目 PDF/文件附件字段不要写成 `missing_field`，应配置为 `field` block；生成时以“附件名 + 飞书项目 URL”写入正文，至少保证报店资料可追溯。
+- 价盘字段需兼容新旧字段 key：P201/P202/P203/P101/P102/P103/P104 以及 P205/P301 都要从飞书项目取值，不能因为旧模板 key 不匹配就判定缺失。

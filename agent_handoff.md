@@ -2,7 +2,7 @@
 
 ## Version
 
-- Current version: V1
+- Current version: V2
 - Version date: 2026-07-01
 - GitHub repository: `gaojia840303/feishu-doc-gen`
 - Rule: every version refresh must update this handoff document in the same change.
@@ -11,12 +11,13 @@
 
 Generate Feishu/Lark "报店资料" documents from Feishu Project/Meegle SKU work items.
 
-The V1 target is a usable generator for the brand/product store submission template:
+The V2 target is a more template-faithful generator for the brand/product store submission template:
 
 - Pull SKU fields from Meegle.
 - Create a Feishu docx document through `lark-cli`.
 - Render text sections, quote containers, embedded Sheets, price tables, and product information.
 - Place mapped SKU images into the correct embedded Sheet cells instead of appending loose images at the end of the document.
+- Preserve more Feishu Project rich text/file content and improve fallback field compatibility across template versions.
 
 ## Important Local Tools
 
@@ -109,6 +110,18 @@ Partially mapped in V1:
 
 Other visual tables currently have formatting/merge support but still need full image field mapping.
 
+## V2 Capabilities
+
+V2 builds on V1 and adds:
+
+- Field fallback aliases for newer/older SKU field keys, including product info and price fields.
+- Rich text image extraction from nested values such as `doc`, `doc_html`, `doc_text`, `text`, and `value`.
+- Image UUID extraction for attachment-download fallback flows.
+- Attachment/link field rendering as visible traceable text instead of plain missing-field output.
+- Multi-field table cells through `{"fields": [...], "labels": {...}, "separator": "\n"}`.
+- Product information factory fields can be composed into one cell from multiple work item fields.
+- Extra generation rules added to `SKILL.md` for product positioning, visual tables, product info, PDF/file fields, and price field compatibility.
+
 ## Validation
 
 V1 was validated with SKU:
@@ -162,14 +175,14 @@ Generation command:
 - `config.example.json` is safe to commit.
 - If adding publishing notes, never paste real SkillHub tokens, Feishu app secrets, plugin secrets, or user tokens into this file.
 
-## Known Gaps After V1
+## Known Gaps After V2
 
 1. Remaining image mappings:
    - Complete mappings for 膜包证件照, 尺寸图, 标签展开图, 场景图, 详情单图, 完整详情页长图.
 
 2. Product information layout:
    - The latest reference template uses a native docx `lark-table` for 产品信息.
-   - V1 still renders this section as an embedded Sheet.
+   - V2 still renders this section as an embedded Sheet, though multi-field cell support improves the content structure.
    - Next version should implement native docx table rendering or a closer equivalent.
 
 3. Template parity:
@@ -184,7 +197,7 @@ Generation command:
 
 ## Suggested Next Version
 
-V2 should focus on visual parity:
+V3 should focus on visual parity and native document structure:
 
 - Finish all image field mappings.
 - Convert 产品信息 to native docx table format with proper column widths, bold labels, centered left column, and factory information row span.

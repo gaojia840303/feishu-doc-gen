@@ -6,7 +6,7 @@
 2. 查询工作项详情 + 字段元数据
 3. 飞书文档创建 + Block 写入 + Sheet 表格嵌入 + quote_container
 """
-import json, os, time, logging
+import base64, json, os, time, logging
 from typing import Any, Optional
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -52,6 +52,98 @@ def _request(method: str, url: str, headers: dict = None,
             f"HTTP {e.code} 请求 {method} {url} 失败: {err_body}")
     except URLError as e:
         raise RuntimeError(f"网络错误: {e.reason}")
+
+
+def _request_bytes(method: str, url: str, headers: dict = None,
+                   body: Any = None, timeout: int = 30) -> tuple[bytes, dict]:
+    data = None
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    hdrs = headers or {}
+    if body is not None and "Content-Type" not in hdrs:
+        hdrs["Content-Type"] = "application/json"
+    req = Request(url, data=data, headers=hdrs, method=method)
+    with urlopen(req, timeout=timeout) as resp:
+        return resp.read(), dict(resp.headers.items())
+
+
+def _load_meegle_config() -> dict:
+    path = os.path.join(os.path.expanduser("~"), ".meegle", "config.json")
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _current_meegle_profile(config: dict) -> tuple[str, dict]:
+    profiles = config.get("profiles") or {}
+    current = config.get("current") or "default"
+    return current, profiles.get(current) or profiles.get("default") or {}
+
+
+def _meegle_host(config: dict) -> str:
+    _, profile = _current_meegle_profile(config)
+    host = os.environ.get("MEEGLE_HOST") or profile.get("host") or "project.feishu.cn"
+    return host.replace("https://", "").replace("http://", "").split("/", 1)[0]
+
+
+def _meegle_access_token(config: dict) -> Optional[str]:
+    token = os.environ.get("MEEGLE_USER_ACCESS_TOKEN")
+    if token:
+        return token
+    current, profile = _current_meegle_profile(config)
+    token = profile.get("user_access_token") or profile.get("access_token")
+    if token:
+        return token
+    return _load_meegle_dpapi_token(current)
+
+
+def _load_meegle_dpapi_token(profile_name: str) -> Optional[str]:
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+        import winreg
+
+        service = "meegle-cli"
+        value_name = base64.urlsafe_b64encode(
+            profile_name.encode("utf-8")).decode("ascii").rstrip("=")
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\MeegleCli\keychain\meegle-cli",
+        ) as key:
+            protected_b64, _ = winreg.QueryValueEx(key, value_name)
+        protected = base64.b64decode(protected_b64)
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wt.DWORD),
+                        ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+        in_buf = ctypes.create_string_buffer(protected)
+        in_blob = DATA_BLOB(len(protected),
+                            ctypes.cast(in_buf, ctypes.POINTER(ctypes.c_byte)))
+        entropy_bytes = (service + "\x00" + profile_name).encode("utf-8")
+        entropy_buf = ctypes.create_string_buffer(entropy_bytes)
+        entropy_blob = DATA_BLOB(len(entropy_bytes),
+                                 ctypes.cast(entropy_buf, ctypes.POINTER(ctypes.c_byte)))
+        out_blob = DATA_BLOB()
+        ok = ctypes.windll.crypt32.CryptUnprotectData(
+            ctypes.byref(in_blob), None, ctypes.byref(entropy_blob),
+            None, None, 0x1, ctypes.byref(out_blob))
+        if not ok:
+            return None
+        try:
+            raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        finally:
+            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+        data = json.loads(raw.decode("utf-8"))
+        return data.get("access_token")
+    except Exception:
+        return None
 
 
 class FeishuProjectClient:
@@ -112,7 +204,14 @@ class FeishuProjectClient:
         url = (f"{self.base_url}/open_api/{self.project_key}"
                f"/work_item/{work_item_type_key}/query")
         body = _request("POST", url, headers=self._headers(),
-                        body={"work_item_ids": work_item_ids}, timeout=15)
+                        body={
+                            "work_item_ids": work_item_ids,
+                            "expand": {
+                                "need_multi_text": True,
+                                "need_user_detail": True,
+                                "relation_fields_detail": True,
+                            },
+                        }, timeout=15)
         err_code = body.get("err_code", body.get("code", -1))
         if err_code != 0:
             raise RuntimeError(f"查询工作项失败: {body}")
@@ -133,6 +232,11 @@ class FeishuProjectClient:
                         alias = fd.get("field_alias", "")
                         if alias and alias not in fields_dict:
                             fields_dict[alias] = fd.get("field_value")
+                for mt in item.get("multi_texts", []) or []:
+                    fk = mt.get("field_key", "")
+                    fv = mt.get("field_value")
+                    if fk and fv is not None:
+                        fields_dict[fk] = fv
                 item["fields"] = fields_dict
         return items
 
@@ -425,6 +529,33 @@ class LarkCliDocClient:
         logger.info("已创建文档: %s (title=%s)", doc_id, title)
         return doc_id
 
+    def clear_document(self, document_id: str) -> None:
+        """Clear an existing document so generated content can be rewritten in place."""
+        import subprocess
+        cmd = [
+            self.LARK_CLI, "docs", "+update",
+            "--doc", document_id,
+            "--mode", "overwrite",
+            "--markdown", " ",
+        ]
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"清空文档失败: {result.stderr or result.stdout}")
+        try:
+            output = json.loads(result.stdout)
+            if output.get("success") is False or output.get("error"):
+                raise RuntimeError(output.get("error") or result.stdout)
+        except json.JSONDecodeError:
+            pass
+        logger.info("已清空文档: %s", document_id)
+
     def add_blocks(self, document_id: str, block_id: str,
                    children: list[dict], index: int = -1) -> list[dict]:
         """向文档添加 blocks，返回创建的 block 列表（含 block_id）"""
@@ -446,7 +577,8 @@ class LarkCliDocClient:
                            table_options: Optional[dict] = None,
                            image_specs: Optional[list[dict]] = None,
                            project_key: Optional[str] = None,
-                           work_item_id: Optional[str] = None) -> dict:
+                           work_item_id: Optional[str] = None,
+                           work_item_type: Optional[str] = None) -> dict:
         """插入嵌入式电子表格（Sheet）并写入数据、样式和图片。"""
         table_options = table_options or {}
         image_specs = image_specs or []
@@ -488,7 +620,8 @@ class LarkCliDocClient:
             spr_token, sheet_id, rows, col_size, table_options)
         if image_specs and project_key and work_item_id:
             self._write_sheet_images(
-                spr_token, sheet_id, image_specs, project_key, work_item_id)
+                spr_token, sheet_id, image_specs, project_key, work_item_id,
+                work_item_type)
         elif image_specs:
             logger.warning("Table has image specs, but project/work item context is missing")
         logger.info("表格 Sheet 已创建并填充数据: %d 行", len(rows))
@@ -579,7 +712,8 @@ class LarkCliDocClient:
 
     def _write_sheet_images(self, spreadsheet_token: str, sheet_id: str,
                             image_specs: list[dict], project_key: str,
-                            work_item_id: str) -> None:
+                            work_item_id: str,
+                            work_item_type: Optional[str] = None) -> None:
         import shutil, subprocess, tempfile
         tmp_dir = tempfile.mkdtemp(prefix="feishu_sheet_img_")
         try:
@@ -592,7 +726,8 @@ class LarkCliDocClient:
                     tmp_dir, f"{idx:02d}_{spec.get('field', 'image')}.jpg")
                 try:
                     download_info = self.download_image(
-                        project_key, str(work_item_id), image_url, file_path)
+                        project_key, str(work_item_id), image_url, file_path,
+                        spec.get("uuid"), work_item_type)
                     file_name = download_info.get("name") or os.path.basename(file_path)
                     cmd = [
                         self.LARK_CLI, "sheets", "+write-image",
@@ -631,20 +766,199 @@ class LarkCliDocClient:
     # ── 图片支持 ────────────────────────────────────────────
 
     def download_image(self, project_key: str, work_item_id: str,
-                       clean_url: str, output_path: str) -> dict:
+                       clean_url: str, output_path: str,
+                       image_uuid: Optional[str] = None,
+                       work_item_type: Optional[str] = None) -> dict:
         """使用 meegle CLI 下载附件图片到本地"""
         import shutil, subprocess
+        try:
+            return self._download_image_via_meegle_mcp(
+                project_key, work_item_id, clean_url, output_path)
+        except Exception as exc:
+            logger.warning("Meegle MCP image download failed; falling back: %s", exc)
         meegle = (shutil.which("meegle")
                   or _first_existing_path(MeegleProjectClient._FALLBACK_PATHS))
-        result = subprocess.run(
-            [meegle, "attachment", "+download", clean_url,
-             "--project-key", project_key,
-             "--work-item-id", str(work_item_id),
-             "--output", output_path, "--overwrite"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
-        if result.returncode != 0:
-            raise RuntimeError(f"meegle 下载图片失败: {result.stderr or result.stdout}")
-        return json.loads(result.stdout)
+        if meegle:
+            result = subprocess.run(
+                [meegle, "attachment", "+download", clean_url,
+                 "--project-key", project_key,
+                 "--work-item-id", str(work_item_id),
+                 "--output", output_path, "--overwrite"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+            if result.returncode == 0:
+                return json.loads(result.stdout)
+            logger.warning("meegle 下载图片失败，改用直连下载: %s",
+                           result.stderr or result.stdout)
+
+        if image_uuid and work_item_type:
+            try:
+                return self._download_image_via_plugin_cli(
+                    project_key, work_item_type, work_item_id, image_uuid, output_path)
+            except Exception as exc:
+                logger.warning("plugin CLI image download failed; falling back: %s", exc)
+
+        req = Request(clean_url, headers={
+            "User-Agent": "Mozilla/5.0",
+            "Referer": f"https://project.feishu.cn/{project_key}/sku/detail/{work_item_id}",
+        })
+        with urlopen(req, timeout=30) as resp:
+            data = resp.read()
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+        with open(output_path, "wb") as f:
+            f.write(data)
+        return {
+            "name": os.path.basename(output_path),
+            "size": len(data),
+            "url": clean_url,
+        }
+
+    def _download_image_via_plugin_cli(self, project_key: str, work_item_type: str,
+                                       work_item_id: str, image_uuid: str,
+                                       output_path: str) -> dict:
+        import subprocess
+
+        config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+        cfg = {}
+        if os.path.exists(config_path):
+            with open(config_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+        pc = cfg.get("feishu_project", {})
+        plugin_id = pc.get("plugin_id")
+        plugin_secret = pc.get("plugin_secret")
+        user_key = pc.get("user_key")
+        base_url = pc.get("base_url", "https://project.feishu.cn")
+        if not (plugin_id and plugin_secret and user_key):
+            raise RuntimeError("plugin profile config missing")
+
+        npx = _first_existing_path([
+            r"%ProgramFiles%\nodejs\npx.cmd",
+            r"%ProgramFiles(x86)%\nodejs\npx.cmd",
+        ]) or "npx"
+        profile = "codex-docgen"
+        init_cmd = [
+            npx, "--yes", "meegle-cli", "auth", "init",
+            "--target-profile", profile,
+            "--plugin-id", plugin_id,
+            "--plugin-secret", plugin_secret,
+            "--base-url", base_url,
+            "--default-user-key", user_key,
+        ]
+        init_proc = subprocess.run(
+            init_cmd, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=60)
+        if init_proc.returncode != 0:
+            raise RuntimeError(init_proc.stderr or init_proc.stdout)
+
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+        dl_cmd = [
+            npx, "--yes", "meegle-cli", "--profile", profile,
+            "attachment", "download",
+            "--project-key", project_key,
+            "--type-key", work_item_type,
+            "--id", str(work_item_id),
+            "--uuid", image_uuid,
+            "--out", output_path,
+        ]
+        dl_proc = subprocess.run(
+            dl_cmd, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=120)
+        if dl_proc.returncode != 0:
+            raise RuntimeError(dl_proc.stderr or dl_proc.stdout)
+        return {
+            "name": os.path.basename(output_path),
+            "size": os.path.getsize(output_path),
+            "url": image_uuid,
+        }
+
+    def _download_image_via_meegle_mcp(self, project_key: str, work_item_id: str,
+                                       clean_url: str, output_path: str) -> dict:
+        cfg = _load_meegle_config()
+        host = _meegle_host(cfg)
+        token = _meegle_access_token(cfg)
+        if not token:
+            raise RuntimeError("Meegle token not found; run meegle auth login")
+
+        _current, profile = _current_meegle_profile(cfg)
+        auth_header = (os.environ.get("MEEGLE_ACCESS_TOKEN_HEADER")
+                       or profile.get("access_token_header") or "")
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "meegle-cli",
+        }
+        if auth_header:
+            headers[auth_header] = token
+        else:
+            headers["Authorization"] = "Bearer " + token
+
+        rpc_body = {
+            "jsonrpc": "2.0",
+            "id": int(time.time() * 1000),
+            "method": "tools/call",
+            "params": {
+                "name": "get_download_url",
+                "arguments": {
+                    "project_key": project_key,
+                    "work_item_id": str(work_item_id),
+                    "file_url": clean_url,
+                },
+            },
+        }
+        resp = _request(
+            "POST", f"https://{host}/mcp_server/v1",
+            headers=headers, body=rpc_body, timeout=30)
+        if resp.get("error"):
+            raise RuntimeError(resp["error"])
+        pre = self._unwrap_mcp_tool_data(resp.get("result", {}))
+        download_url = pre.get("download_url")
+        sign = pre.get("sign", "")
+        if not download_url:
+            raise RuntimeError("get_download_url response missing download_url")
+
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+        part_count = 1
+        if pre.get("is_multipart") and isinstance(pre.get("multipart"), dict):
+            part_count = int(pre["multipart"].get("part_count") or 1)
+        partial = output_path + ".partial"
+        total_size = 0
+        file_name = os.path.basename(output_path)
+        try:
+            with open(partial, "wb") as sink:
+                for part_index in range(part_count):
+                    url = download_url.replace(":part_number", str(part_index))
+                    url = url.replace("{part_number}", str(part_index))
+                    data, resp_headers = _request_bytes(
+                        "GET", url, headers={"X-Meego-File-Sign": sign}, timeout=60)
+                    echoed = (resp_headers.get("X-Meego-File-Sign")
+                              or resp_headers.get("x-meego-file-sign"))
+                    if sign and echoed and echoed.lower() != sign.lower():
+                        raise RuntimeError("download response sign mismatch")
+                    sink.write(data)
+                    total_size += len(data)
+                    cd = resp_headers.get("Content-Disposition", "")
+                    if "filename=" in cd:
+                        file_name = cd.split("filename=", 1)[1].strip('" ')
+            os.replace(partial, output_path)
+        except Exception:
+            try:
+                os.remove(partial)
+            except OSError:
+                pass
+            raise
+
+        return {"name": file_name, "size": total_size, "url": clean_url}
+
+    @staticmethod
+    def _unwrap_mcp_tool_data(result: dict) -> dict:
+        texts = []
+        for entry in result.get("content", []) or []:
+            if entry.get("type") == "text" and entry.get("text"):
+                text = entry["text"]
+                if not text.startswith("log_id:") and not text.startswith("logid:"):
+                    texts.append(text)
+        if not texts:
+            return {}
+        data = json.loads(texts[0])
+        return data if isinstance(data, dict) else {}
 
     def create_image_block(self, document_id: str, parent_block_id: str,
                            file_path: str, file_name: str) -> str:
