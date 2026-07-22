@@ -1,10 +1,9 @@
 ---
 name: feishu-doc-gen
-version: V2
 description: 从飞书项目（Meegle）抓取工作项字段值，按模板排版生成飞书文档。支持 Sheet 嵌入表格、quote_container 引用样式容器、图片嵌入。
 metadata:
   checks:
-    - python3 -c 'import json, os, subprocess, shutil'
+    - python3 -c 'import json, os, subprocess, shutil; from PIL import Image'
   requires:
     bins:
       - python3
@@ -12,6 +11,8 @@ metadata:
 ---
 
 # feishu-doc-gen Skill
+
+Current version: V2.5
 
 从飞书项目（Meegle）工作项实例中抓取字段值，按预设模板排版，生成飞书文档。
 
@@ -35,7 +36,7 @@ metadata:
      ▼
 feishu_project_to_doc.py  ← 主入口
      │
-     ├── feishu_client.py           ← API 客户端（零外部依赖）
+     ├── feishu_client.py           ← API 客户端（WebP 转换使用 Pillow）
      │   ├── FeishuProjectClient    → 飞书项目 Open API（Plugin 认证）
      │   ├── MeegleProjectClient    → Meegle CLI 桥接（用户身份，推荐）
      │   └── LarkCliDocClient       → lark-cli 桥接（用户身份，无需应用发布）
@@ -234,6 +235,7 @@ python3 feishu_project_to_doc.py \
 | 图片嵌入 "relation mismatch" (1770013) | upload 的 parent_node 必须是图片占位块的 block_id，不是文档 ID |
 | "cannot open file" (lark-cli 上传) | `--file` 只接受相对路径；需用 `subprocess.run(cwd=file_dir)` + 传 basename |
 | 图片嵌入失败 | 不阻塞文档生成（仅打 warning log）；检查 meegle CLI 是否已 auth login |
+| WebP 图片转换失败 | 确认当前 Python 环境已安装 Pillow（`from PIL import Image`） |
 | meegle: command not found | 二进制在 `~/.claude/skills/meegle/meegle-cli`，可添加软链到 PATH |
 
 ---
@@ -609,6 +611,7 @@ if batch:
 | 2.0 | 2026-06 | **block_list 格式**：支持 Sheet 嵌入表格、per-cell 字段引用、callout/图片占位、表格精确定位、空值 vs 缺失区分 |
 | 2.1 | 2026-06 | **quote_container**：支持 type 34 引用样式容器；**empty**：空行间距；替换 dividers 为 empty 以匹配模板；价盘表头 SKU名称 修正 |
 | 2.2 | 2026-06 | **图片嵌入**：meegle 下载 → 上传占位块 → replace_image 三步 pipeline；MeegleProjectClient 替代 Plugin API 认证；工厂信息智能拆分 |
+| 2.5 | 2026-07 | **表格图片格式修复**：按文件真实字节识别 JPEG/PNG/GIF/WebP，统一上传文件名扩展名，并将 WebP 转为 PNG，解决 Sheets `90204 Image format is unknown`；附件名称改为可点击链接 |
 
 ### 2026-07 报店资料生成规则补充
 
@@ -619,4 +622,5 @@ if batch:
 - `sheet_table.images` 的图片应写入对应表格单元格；不要把模板内已映射图片统一追加到文档末尾。
 - 若用户要求在同一个 demo 文档上迭代，使用 `--doc-id <docx_token>` 覆盖写入已有文档；不要重复创建测试文档。
 - 飞书项目 PDF/文件附件字段不要写成 `missing_field`，应配置为 `field` block；生成时以“附件名 + 飞书项目 URL”写入正文，至少保证报店资料可追溯。
+- PDF/文件附件在飞书文档里应优先渲染成“可点击文件名”，不要把长下载 URL 展开显示在正文里，避免破坏报店资料视觉。
 - 价盘字段需兼容新旧字段 key：P201/P202/P203/P101/P102/P103/P104 以及 P205/P301 都要从飞书项目取值，不能因为旧模板 key 不匹配就判定缺失。

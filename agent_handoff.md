@@ -2,8 +2,8 @@
 
 ## Version
 
-- Current version: V2
-- Version date: 2026-07-01
+- Current version: V2.5
+- Version date: 2026-07-22
 - GitHub repository: `gaojia840303/feishu-doc-gen`
 - Rule: every version refresh must update this handoff document in the same change.
 
@@ -11,7 +11,7 @@
 
 Generate Feishu/Lark "报店资料" documents from Feishu Project/Meegle SKU work items.
 
-The V2 target is a more template-faithful generator for the brand/product store submission template:
+The V2.5 target is a more template-faithful and image-upload-safe generator for the brand/product store submission template:
 
 - Pull SKU fields from Meegle.
 - Create a Feishu docx document through `lark-cli`.
@@ -27,6 +27,7 @@ The local environment has these globally available skills/tools:
 - Lark CLI: `C:\Users\YQSL\.codex\skills\lark-shared\lark-cli.exe`
 - Preferred Python runtime in Codex desktop:
   `C:\Users\YQSL\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe`
+- The runtime must provide Pillow for WebP-to-PNG conversion (`from PIL import Image`).
 
 Use the lark-shared default app/profile. Do not initialize `lark-cli` from this project's local `config.json`.
 
@@ -122,6 +123,16 @@ V2 builds on V1 and adds:
 - Product information factory fields can be composed into one cell from multiple work item fields.
 - Extra generation rules added to `SKILL.md` for product positioning, visual tables, product info, PDF/file fields, and price field compatibility.
 
+## V2.5 Capabilities
+
+V2.5 adds the fixes verified against SKU `7034398727`:
+
+- Detect JPEG, PNG, GIF, and WebP from downloaded file bytes instead of trusting a forced `.jpg` suffix.
+- Rename the local upload file and visible file name to match the detected format.
+- Convert WebP images to PNG before writing them into embedded Sheet cells.
+- Prevent `90204 Image format is unknown` failures caused by missing or misleading Meegle attachment extensions.
+- Render PDF/file attachments as clickable file names instead of long raw URLs.
+
 ## Validation
 
 V1 was validated with SKU:
@@ -144,6 +155,12 @@ Confirmed on the full V1 test document:
 - The 单瓶证件照 table row 2 reads back as `embed-image` objects.
 - The generated document markdown has no loose image tags appended at the end.
 - Visual tables include merge metadata where configured.
+
+V2.5 live validation:
+
+- SKU URL: `https://project.feishu.cn/yqslyjy002/sku/detail/7034398727`
+- Generated document: `https://bytedance.feishu.cn/docx/ZxLDdG9HFoS6PMxFdGmcuhQpn1d`
+- All mapped table images completed without the previous Sheets `90204` errors.
 
 Validation commands:
 
@@ -175,7 +192,7 @@ Generation command:
 - `config.example.json` is safe to commit.
 - If adding publishing notes, never paste real SkillHub tokens, Feishu app secrets, plugin secrets, or user tokens into this file.
 
-## Known Gaps After V2
+## Known Gaps After V2.5
 
 1. Remaining image mappings:
    - Complete mappings for 膜包证件照, 尺寸图, 标签展开图, 场景图, 详情单图, 完整详情页长图.

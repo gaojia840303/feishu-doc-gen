@@ -373,7 +373,7 @@ def build_field_value_blocks(label: str, raw_value: Any, display: str) -> list[d
     if links:
         blocks = [FeishuDocClient.label_block(label, "")]
         for name, url in links:
-            blocks.append(FeishuDocClient.text_block(f"- {name}: {url}"))
+            blocks.append(FeishuDocClient.linked_text_block("- ", name, url))
         return blocks
     return [FeishuDocClient.label_block(label, display)]
 

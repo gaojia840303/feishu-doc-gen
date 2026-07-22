@@ -398,6 +398,20 @@ class FeishuDocClient:
             "elements": [element]}}
 
     @staticmethod
+    def linked_text_block(prefix: str, label: str, url: str) -> dict:
+        return {"block_type": FeishuDocClient.BLOCK_TEXT, "text": {
+            "elements": [
+                {"text_run": {"content": prefix}},
+                {"text_run": {
+                    "content": label,
+                    "text_element_style": {
+                        "link": {"url": url},
+                        "text_color": 4,
+                    },
+                }},
+            ]}}
+
+    @staticmethod
     def heading_block(level: int, content: str) -> dict:
         block_type_map = {
             1: FeishuDocClient.BLOCK_H1, 2: FeishuDocClient.BLOCK_H2,
@@ -640,7 +654,7 @@ class LarkCliDocClient:
             return
         if options.get("header_bold", True):
             self._apply_sheet_style(spreadsheet_token, sheet_id,
-                                    f"A1:{_column_name(col_size)}1", {
+                                    f"A1:{_column_name(min(col_size, 9))}1", {
                 "font": {"bold": True},
                 "hAlign": 1,
                 "vAlign": 1,
@@ -648,7 +662,7 @@ class LarkCliDocClient:
             })
         if options.get("align_center", True):
             self._apply_sheet_style(spreadsheet_token, sheet_id,
-                                    f"A1:{_column_name(col_size)}{len(rows)}", {
+                                    f"A1:{_column_name(min(col_size, 9))}{len(rows)}", {
                 "hAlign": 1,
                 "vAlign": 1,
                 "foreColor": "#1F2329",
@@ -728,13 +742,19 @@ class LarkCliDocClient:
                     download_info = self.download_image(
                         project_key, str(work_item_id), image_url, file_path,
                         spec.get("uuid"), work_item_type)
+                    file_path, detected_ext = self._normalize_sheet_image_file(file_path)
                     file_name = download_info.get("name") or os.path.basename(file_path)
+                    name_root, name_ext = os.path.splitext(file_name)
+                    # Meegle can return "." or a misleading extension. Sheet upload
+                    # validates the real bytes, so keep the visible name aligned too.
+                    if not name_ext or name_ext.lower() != detected_ext:
+                        file_name = f"{name_root or spec.get('field', 'image')}{detected_ext}"
                     cmd = [
                         self.LARK_CLI, "sheets", "+write-image",
                         "--spreadsheet-token", spreadsheet_token,
                         "--sheet-id", sheet_id,
                         "--range", cell,
-                        "--image", f".\\{os.path.basename(file_path)}",
+                        "--image", os.path.basename(file_path),
                         "--name", file_name,
                     ]
                     proc = subprocess.run(
@@ -748,6 +768,33 @@ class LarkCliDocClient:
                                    spec.get("field", ""), cell, exc)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def _normalize_sheet_image_file(self, file_path: str) -> tuple[str, str]:
+        """Make the file extension match the actual image bytes before sheet upload."""
+        with open(file_path, "rb") as src:
+            head = src.read(16)
+        if head.startswith(b"\xff\xd8\xff"):
+            ext = ".jpg"
+        elif head.startswith(b"\x89PNG\r\n\x1a\n"):
+            ext = ".png"
+        elif head.startswith((b"GIF87a", b"GIF89a")):
+            ext = ".gif"
+        elif head.startswith(b"RIFF") and head[8:12] == b"WEBP":
+            ext = ".webp"
+        else:
+            return file_path, os.path.splitext(file_path)[1] or ".jpg"
+
+        if ext == ".webp":
+            png_path = os.path.splitext(file_path)[0] + ".png"
+            from PIL import Image
+            with Image.open(file_path) as image:
+                image.save(png_path, "PNG")
+            return png_path, ".png"
+
+        normalized_path = os.path.splitext(file_path)[0] + ext
+        if normalized_path != file_path:
+            os.replace(file_path, normalized_path)
+        return normalized_path, ext
 
     def insert_table(self, document_id: str, parent_block_id: str,
                      rows: list[list[str]], column_widths: list[int] = None) -> None:
