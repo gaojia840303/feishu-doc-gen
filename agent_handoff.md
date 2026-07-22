@@ -2,7 +2,7 @@
 
 ## Version
 
-- Current version: V2.5
+- Current version: V2.5.1
 - Version date: 2026-07-22
 - GitHub repository: `gaojia840303/feishu-doc-gen`
 - Rule: every version refresh must update this handoff document in the same change.
@@ -11,7 +11,7 @@
 
 Generate Feishu/Lark "报店资料" documents from Feishu Project/Meegle SKU work items.
 
-The V2.5 target is a more template-faithful and image-upload-safe generator for the brand/product store submission template:
+The V2.5.1 target is a template-faithful and image-upload-safe generator for the brand/product store submission template:
 
 - Pull SKU fields from Meegle.
 - Create a Feishu docx document through `lark-cli`.
@@ -133,6 +133,17 @@ V2.5 adds the fixes verified against SKU `7034398727`:
 - Prevent `90204 Image format is unknown` failures caused by missing or misleading Meegle attachment extensions.
 - Render PDF/file attachments as clickable file names instead of long raw URLs.
 
+## V2.5.1 Capabilities
+
+V2.5.1 repairs the incomplete template sync in the V2.5 GitHub release:
+
+- Keep `brand-store-submission-v2` as the stable CLI template ID.
+- Add `template_revision: V2.5.1` so template content revisions are explicit.
+- Show the template revision and the correct block-list field mapping count in `--list-templates` output.
+- Sync the latest template field names, manual-entry reductions, merged sections, image mappings, and 99 field-name mappings from the validated global Skill.
+- Combine shelf-life value and unit, convert outer-box dimensions from centimeters to millimeters, and recognize Meegle `fileToken` attachments.
+- Preserve the V2.5 image-format normalization and clickable attachment-name behavior.
+
 ## Validation
 
 V1 was validated with SKU:
@@ -192,30 +203,26 @@ Generation command:
 - `config.example.json` is safe to commit.
 - If adding publishing notes, never paste real SkillHub tokens, Feishu app secrets, plugin secrets, or user tokens into this file.
 
-## Known Gaps After V2.5
+## Known Gaps After V2.5.1
 
-1. Remaining image mappings:
-   - Complete mappings for 膜包证件照, 尺寸图, 标签展开图, 场景图, 详情单图, 完整详情页长图.
-
-2. Product information layout:
+1. Product information layout:
    - The latest reference template uses a native docx `lark-table` for 产品信息.
-   - V2 still renders this section as an embedded Sheet, though multi-field cell support improves the content structure.
+   - V2.5.1 still renders this section as an embedded Sheet.
    - Next version should implement native docx table rendering or a closer equivalent.
 
-3. Template parity:
+2. Template parity:
    - Some reference template mentions and rich text links are currently rendered as plain text descriptions.
 
-4. SKILL.md freshness:
+3. SKILL.md freshness:
    - Some embedded code snippets in `SKILL.md` may be older than the implementation.
    - Future versions should either refresh them or reduce embedded source snippets.
 
-5. Automated regression:
+4. Automated regression:
    - Add a lightweight dry-run or mocked test path for template parsing and image mapping without creating Feishu documents.
 
 ## Suggested Next Version
 
 V3 should focus on visual parity and native document structure:
 
-- Finish all image field mappings.
 - Convert 产品信息 to native docx table format with proper column widths, bold labels, centered left column, and factory information row span.
 - Add a template audit command that compares configured image cells against actual SKU image fields.

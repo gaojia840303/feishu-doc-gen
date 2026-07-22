@@ -84,6 +84,35 @@ def build_meta_index(meta_list: list[dict]) -> dict[str, str]:
 
 def _get_field(fields: dict, fk: str) -> Any:
     """获取字段值，支持【临时-】前缀容错匹配和整合字段智能拆分"""
+    # 保质期由日期值和单位组合，例如 12 + M -> 12个月。
+    if fk == "field_b6fb24":
+        shelf_life = fields.get("field_b6fb24")
+        if shelf_life is not None:
+            unit = fields.get("field_31b244")
+            display_val = resolve_field_display(shelf_life)
+            if unit is not None:
+                unit_str = str(unit).strip()
+                unit_map = {
+                    "M": "个月", "Y": "年", "D": "天",
+                    "month": "个月", "year": "年", "day": "天",
+                }
+                return f"{display_val}{unit_map.get(unit_str, unit_str)}"
+            return display_val
+
+    # 外箱尺寸由厘米字段换算成毫米，并按长*宽*高组合。
+    if fk == "field_92b28e":
+        dimensions = [
+            fields.get("field_1f1126"),
+            fields.get("field_f7947b"),
+            fields.get("field_9e0c8d"),
+        ]
+        if all(value is not None and str(value).strip() for value in dimensions):
+            try:
+                return "*".join(str(int(float(str(value)) * 10)) for value in dimensions)
+            except (ValueError, TypeError):
+                pass
+        return ""
+
     if fk in fields:
         return fields[fk]
     # 尝试加"临时-"前缀
@@ -351,6 +380,19 @@ def extract_file_links(field_value: Any) -> list[tuple[str, str]]:
             links.extend(extract_file_links(item))
         return links
     if isinstance(field_value, dict):
+        file_token = field_value.get("fileToken") or field_value.get("file_token")
+        if file_token:
+            name = (
+                field_value.get("name")
+                or field_value.get("display_name")
+                or field_value.get("file_name")
+                or "附件"
+            )
+            url = (
+                "https://project.feishu.cn/goapi/v5/platform/file/stream/download/"
+                f"{file_token}"
+            )
+            return [(str(name), url)]
         url = field_value.get("url") or field_value.get("link")
         name = (
             field_value.get("name")
@@ -618,7 +660,10 @@ def list_available_templates(templates_data: dict):
     if not templates:
         print("没有可用的模板。")
         return
+    template_revision = templates_data.get("template_revision", "未标记")
+    field_mapping = templates_data.get("_comment_field_mapping", {})
     print(f"\n可用模板 ({len(templates)} 个):")
+    print(f"模板内容修订: {template_revision}（模板名为稳定调用 ID）")
     print(f"{'模板名':<20} {'工作项类型':<15} {'说明':<30}")
     print("-" * 65)
     for t in templates:
@@ -627,10 +672,11 @@ def list_available_templates(templates_data: dict):
         label = t.get("label", "")
         sections = t.get("sections", [])
         field_count = sum(len(s.get("fields", [])) for s in sections)
+        if not sections and t.get("format") == "block_list":
+            field_count = len(field_mapping)
         print(f"{name:<20} {wtype:<15} {label:<30} ({field_count} 个字段)")
     print()
 
-    field_mapping = templates_data.get("_comment_field_mapping", {})
     color_map = templates_data.get("color_map", {})
     print("字段映射表:")
     for eng, chn in sorted(field_mapping.items()):

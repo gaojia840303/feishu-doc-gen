@@ -12,7 +12,7 @@ metadata:
 
 # feishu-doc-gen Skill
 
-Current version: V2.5
+Current version: V2.5.1
 
 从飞书项目（Meegle）工作项实例中抓取字段值，按预设模板排版，生成飞书文档。
 
@@ -612,12 +612,17 @@ if batch:
 | 2.1 | 2026-06 | **quote_container**：支持 type 34 引用样式容器；**empty**：空行间距；替换 dividers 为 empty 以匹配模板；价盘表头 SKU名称 修正 |
 | 2.2 | 2026-06 | **图片嵌入**：meegle 下载 → 上传占位块 → replace_image 三步 pipeline；MeegleProjectClient 替代 Plugin API 认证；工厂信息智能拆分 |
 | 2.5 | 2026-07 | **表格图片格式修复**：按文件真实字节识别 JPEG/PNG/GIF/WebP，统一上传文件名扩展名，并将 WebP 转为 PNG，解决 Sheets `90204 Image format is unknown`；附件名称改为可点击链接 |
+| 2.5.1 | 2026-07 | **模板同步修复**：保留 `brand-store-submission-v2` 稳定调用 ID，新增并展示独立 `template_revision`；同步新版字段名称、删减结构、99 项字段映射、保质期/尺寸组合和 `fileToken` 附件识别 |
 
 ### 2026-07 报店资料生成规则补充
 
+- `brand-store-submission-v2` 是稳定模板调用 ID，不随 Skill 发布版本变化；模板内容修订以 `templates.json` 顶层 `template_revision` 为准。
 - 第一部分「产品定位与品类市场表现」中，若存在第二层标题，第二层才是要填值的字段；一级标题只作为结构标题。
 - 第二部分「产品视觉」中，尺寸图和标签展开图表格结构相同，但字段需区分映射：尺寸图使用“尺寸图-*”，标签展开图使用“标签展开图-*”。
-- 第四部分「产品信息」中，工厂名称、生产许可证、产地、工厂地址在模板里是一个整体单元格；生成时从四个飞书项目字段取值，并按顺序合并到同一单元格。
+- 价盘表头使用“系列名称”和“69码”，详情单图使用“口味（详情单图）”；必须使用对应的新字段 key，不能继续引用旧的“系列特性/产品条码/口味”映射。
+- 第四部分「产品信息」保留 23 行结构；工厂名称、生产许可证、产地、工厂地址、执行标准、配料表、注意事项、整车箱数等字段保留标签但留空，供人工填写。
+- 保质期由“保质日期 + 保质日期单位”组合；外箱尺寸由长、宽、高厘米字段乘以 10 后组合成毫米值。
+- 第五部分以后按新版模板删减和合并：型检/出厂/营养成分报告合并，工厂资质合并为统一说明，删除重复的小标题。
 - 飞书项目富文本图片需要查询时打开 `expand.need_multi_text`，从 `doc/doc_html` 里提取图片 `src` 和 `uuid`。下载优先使用 Meegle MCP `get_download_url`；若用户授权过期，可使用 plugin-only `meegle-cli attachment download --uuid` 兜底。
 - `sheet_table.images` 的图片应写入对应表格单元格；不要把模板内已映射图片统一追加到文档末尾。
 - 若用户要求在同一个 demo 文档上迭代，使用 `--doc-id <docx_token>` 覆盖写入已有文档；不要重复创建测试文档。
