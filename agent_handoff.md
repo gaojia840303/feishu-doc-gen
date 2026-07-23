@@ -2,8 +2,8 @@
 
 ## Version
 
-- Current version: V2.5.1
-- Version date: 2026-07-22
+- Current version: V2.5.3
+- Version date: 2026-07-23
 - GitHub repository: `gaojia840303/feishu-doc-gen`
 - Rule: every version refresh must update this handoff document in the same change.
 
@@ -11,7 +11,7 @@
 
 Generate Feishu/Lark "报店资料" documents from Feishu Project/Meegle SKU work items.
 
-The V2.5.1 target is a template-faithful and image-upload-safe generator for the brand/product store submission template:
+The V2.5.3 target is a template-faithful, image-upload-safe, and explicitly documented generator for the brand/product store submission template:
 
 - Pull SKU fields from Meegle.
 - Create a Feishu docx document through `lark-cli`.
@@ -135,16 +135,88 @@ V2.5 adds the fixes verified against SKU `7034398727`:
 
 ## V2.5.1 Capabilities
 
-V2.5.1 repairs the incomplete template sync in the V2.5 GitHub release:
+V2.5.1 repaired the incomplete template sync in the V2.5 GitHub release:
 
-- Keep `brand-store-submission-v2` as the stable CLI template ID.
-- Add `template_revision: V2.5.1` so template content revisions are explicit.
-- Show the template revision and the correct block-list field mapping count in `--list-templates` output.
-- Sync the latest template field names, manual-entry reductions, merged sections, image mappings, and 99 field-name mappings from the validated global Skill.
-- Combine shelf-life value and unit, convert outer-box dimensions from centimeters to millimeters, and recognize Meegle `fileToken` attachments.
-- Preserve the V2.5 image-format normalization and clickable attachment-name behavior.
+- Kept `brand-store-submission-v2` as the stable CLI template ID.
+- Added an independent `template_revision` for template-content tracking.
+- Synced the validated 78-block template and 99 field mappings.
+- Added shelf-life value/unit composition, centimeter-to-millimeter outer-box
+  dimensions, and Meegle `fileToken` attachment recognition.
+- Preserved V2.5 image-format normalization and clickable attachment names.
+
+## V2.5.2 Capabilities
+
+V2.5.2 adds **multi-SKU document generation** — the main feature of this release:
+
+### Multi-SKU Mode (`--multi-sku`)
+
+Generate a single comparison document from multiple SKU work items instead of separate documents per SKU:
+
+- **CLI flag**: `--multi-sku` activates the multi-SKU rendering pipeline.
+- **Title**: Uses brand name (field_16b2a6) in "品牌名称 - 报店资料" format.
+- **Field blocks**: Each `field` block expands to a label + N text blocks (one per SKU), prefixed with SKU name.
+- **Data tables** (产品定位, 产品信息): Field column + N SKU value columns with dynamically calculated column widths (`_calc_col_widths()` based on CJK character count, range 80-400px).
+- **Visual tables** (产品视觉): Prepends "SKU名称" column, creates N image rows (one per SKU), shifts all image cell references accordingly.
+- **Price tables** (价盘): Header row preserved + N data rows (one per SKU), sequence numbers incremented.
+- **Structural blocks** (h1, h2, text, description, divider, empty, quote_container): Shared once across all SKUs.
+- **Shared field** (产品手册, field_1b4e81): Rendered once as shared clickable links, not duplicated per SKU.
+- **`--doc-id`**: Supported in multi-SKU mode for overwriting existing documents.
+- **Per-spec image download**: `_write_sheet_images()` supports `work_item_id` per image spec for correct attachment download per SKU.
+- **Column width calculation**: `_calc_col_widths(rows, min_w=80, max_w=400)` computes pixel widths based on content (CJK chars × 14px + 30 padding).
+
+### Transformed Code in V2.5.2
+
+| Function | Purpose |
+|---|---|
+| `build_multi_sku_field_blocks()` | Build per-SKU field text blocks |
+| `_transform_data_table()` | Expand data tables to N SKU columns with dynamic widths |
+| `_transform_visual_table()` | Add SKU column + N image rows, shift cell refs |
+| `_transform_price_table()` | Header + N data rows |
+| `_calc_col_widths()` | Dynamic column width calculation |
+| `_shift_cell_ref()` | Shift cell references by column/row delta |
+| `_col_letter_to_index()` / `_index_to_col_letter()` | Column letter <-> index conversion |
+| `build_item_name()` | Extract SKU display name |
+
+### Other Changes in V2.5.2
+
+- Retains the existing `plugin_secret` constructor keyword for caller compatibility.
+- Uses the neutral `多SKU` title prefix when no brand is supplied.
+- **`clear_document()`**: Uses the installed lark-cli interface (`docs +update --mode overwrite --markdown " "`).
+- **`linked_text_block()`**: Renamed from `link_block()`, supports prefix text before clickable link.
+- **`templates.json`**: Added `template_revision: "V2.5.2"` field.
+- Preserves V2.5 image-format normalization (JPEG/PNG/GIF/WebP detection, WebP→PNG conversion) and clickable attachment-name behavior.
+
+## V2.5.3 Security Clarification
+
+V2.5.3 is a security-hardening and manifest-clarification release. It does not
+change `templates.json`; the independent template content revision remains
+`V2.5.2`.
+
+- Restricts image normalization to files inside the current generation task's
+  temporary directory.
+- Decodes WebP from in-memory bytes instead of passing a filesystem path to
+  Pillow.
+- Declares required Feishu/Meegle network access in `SKILL.md`.
+- Documents the exact environment variables read by the skill:
+  `MEEGLE_HOST`, `MEEGLE_USER_ACCESS_TOKEN`, and
+  `MEEGLE_ACCESS_TOKEN_HEADER`.
+- Declares the skill license as `Proprietary`.
+- Keeps all single-SKU, multi-SKU, image upload, and document overwrite
+  behavior unchanged.
 
 ## Validation
+
+V2.5.3 release validation:
+
+- Official `skills-ref validate` passes when the release files are placed in a
+  standard `feishu-doc-gen` directory.
+- The bundled Codex `quick_validate.py` used on 2026-07-23 does not yet accept
+  the standard top-level `compatibility` field; keep the field because
+  SkillHub/Cisco uses it to recognize declared network access.
+- Image-path boundary rejection and in-memory WebP-to-PNG conversion pass.
+- Multi-SKU table/image transformation, plugin initialization, and lark-cli
+  overwrite arguments pass offline regression tests.
+- `templates.json` remains revision `V2.5.2` with 78 blocks and 99 mappings.
 
 V1 was validated with SKU:
 
@@ -202,12 +274,15 @@ Generation command:
 - Do not commit `config.json`, `config.json.enc`, `.app_info`, auth tokens, local profiles, or generated archives.
 - `config.example.json` is safe to commit.
 - If adding publishing notes, never paste real SkillHub tokens, Feishu app secrets, plugin secrets, or user tokens into this file.
+- Network access is required only for configured Feishu/Meegle services and attachment downloads used by document generation.
+- The code reads only the three explicitly documented Meegle environment variables and does not enumerate the process environment.
+- Sheet image normalization rejects paths outside the task-specific temporary directory.
 
-## Known Gaps After V2.5.1
+## Known Gaps After V2.5.3
 
 1. Product information layout:
    - The latest reference template uses a native docx `lark-table` for 产品信息.
-   - V2.5.1 still renders this section as an embedded Sheet.
+   - V2.5.3 still renders this section as an embedded Sheet.
    - Next version should implement native docx table rendering or a closer equivalent.
 
 2. Template parity:

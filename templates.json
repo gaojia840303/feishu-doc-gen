@@ -1,6 +1,6 @@
 {
   "_comment": "字段排版模板。block_list 格式支持 per-cell 字段引用。",
-  "template_revision": "V2.5.1",
+  "template_revision": "V2.5.2",
   "templates": [
     {
       "name": "brand-store-submission-v2",

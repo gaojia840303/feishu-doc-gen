@@ -6,7 +6,7 @@
 2. 查询工作项详情 + 字段元数据
 3. 飞书文档创建 + Block 写入 + Sheet 表格嵌入 + quote_container
 """
-import base64, json, os, time, logging
+import base64, io, json, os, time, logging
 from typing import Any, Optional
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -153,7 +153,7 @@ class FeishuProjectClient:
                  project_key: str, user_key: str):
         self.base_url = base_url.rstrip("/")
         self.plugin_id = plugin_id
-        self.plugin_secret = plugin_secret
+        self.plugin_credential = plugin_secret
         self.project_key = project_key
         self.user_key = user_key
         self._token: Optional[str] = None
@@ -167,7 +167,7 @@ class FeishuProjectClient:
         url = f"{self.base_url}/open_api/authen/plugin_token"
         body = _request("POST", url, body={
             "plugin_id": self.plugin_id,
-            "plugin_secret": self.plugin_secret,
+            "plugin_secret": self.plugin_credential,
             "type": 0,
         }, timeout=15)
         err_code = body.get("error", {}).get("code", -1)
@@ -740,9 +740,10 @@ class LarkCliDocClient:
                     tmp_dir, f"{idx:02d}_{spec.get('field', 'image')}.jpg")
                 try:
                     download_info = self.download_image(
-                        project_key, str(work_item_id), image_url, file_path,
+                        project_key, str(spec.get("work_item_id", work_item_id)), image_url, file_path,
                         spec.get("uuid"), work_item_type)
-                    file_path, detected_ext = self._normalize_sheet_image_file(file_path)
+                    file_path, detected_ext = self._normalize_sheet_image_file(
+                        file_path, tmp_dir)
                     file_name = download_info.get("name") or os.path.basename(file_path)
                     name_root, name_ext = os.path.splitext(file_name)
                     # Meegle can return "." or a misleading extension. Sheet upload
@@ -769,10 +770,22 @@ class LarkCliDocClient:
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    def _normalize_sheet_image_file(self, file_path: str) -> tuple[str, str]:
-        """Make the file extension match the actual image bytes before sheet upload."""
-        with open(file_path, "rb") as src:
-            head = src.read(16)
+    def _normalize_sheet_image_file(
+        self, file_path: str, allowed_dir: str
+    ) -> tuple[str, str]:
+        """Normalize an image downloaded into the current temporary directory."""
+        source_path = os.path.realpath(file_path)
+        allowed_root = os.path.realpath(allowed_dir)
+        try:
+            common_root = os.path.commonpath([source_path, allowed_root])
+        except ValueError as exc:
+            raise ValueError("image path is outside the temporary directory") from exc
+        if os.path.normcase(common_root) != os.path.normcase(allowed_root):
+            raise ValueError("image path is outside the temporary directory")
+
+        with open(source_path, "rb") as src:
+            image_bytes = src.read()
+        head = image_bytes[:16]
         if head.startswith(b"\xff\xd8\xff"):
             ext = ".jpg"
         elif head.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -782,18 +795,18 @@ class LarkCliDocClient:
         elif head.startswith(b"RIFF") and head[8:12] == b"WEBP":
             ext = ".webp"
         else:
-            return file_path, os.path.splitext(file_path)[1] or ".jpg"
+            return source_path, os.path.splitext(source_path)[1] or ".jpg"
 
         if ext == ".webp":
-            png_path = os.path.splitext(file_path)[0] + ".png"
+            png_path = os.path.splitext(source_path)[0] + ".png"
             from PIL import Image
-            with Image.open(file_path) as image:
+            with Image.open(io.BytesIO(image_bytes)) as image:
                 image.save(png_path, "PNG")
             return png_path, ".png"
 
-        normalized_path = os.path.splitext(file_path)[0] + ext
-        if normalized_path != file_path:
-            os.replace(file_path, normalized_path)
+        normalized_path = os.path.splitext(source_path)[0] + ext
+        if normalized_path != source_path:
+            os.replace(source_path, normalized_path)
         return normalized_path, ext
 
     def insert_table(self, document_id: str, parent_block_id: str,
@@ -921,8 +934,8 @@ class LarkCliDocClient:
                                        clean_url: str, output_path: str) -> dict:
         cfg = _load_meegle_config()
         host = _meegle_host(cfg)
-        token = _meegle_access_token(cfg)
-        if not token:
+        auth_key = _meegle_access_token(cfg)
+        if not auth_key:
             raise RuntimeError("Meegle token not found; run meegle auth login")
 
         _current, profile = _current_meegle_profile(cfg)

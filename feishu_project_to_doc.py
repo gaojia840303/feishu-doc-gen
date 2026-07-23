@@ -655,6 +655,368 @@ def _column_name_local(index: int) -> str:
     return name
 
 
+# ── Multi-SKU 辅助函数 ─────────────────────────────────────
+
+def _col_letter_to_index(col_str: str) -> int:
+    """Convert column letter(s) to 1-based index. A=1, B=2, ..., Z=26, AA=27."""
+    idx = 0
+    for ch in col_str:
+        idx = idx * 26 + (ord(ch) - ord('A') + 1)
+    return idx
+
+
+def _index_to_col_letter(index: int) -> str:
+    """Convert 1-based index to column letter(s). 1=A, 2=B, ..., 27=AA."""
+    result = ""
+    while index:
+        index, rem = divmod(index - 1, 26)
+        result = chr(65 + rem) + result
+    return result
+
+
+def _shift_cell_ref(cell: str, col_delta: int, row_delta: int) -> str:
+    """Shift a cell reference like 'A2' by col_delta columns and row_delta rows."""
+    m = re.match(r'^([A-Z]+)(\d+)$', cell)
+    if not m:
+        return cell
+    col = _col_letter_to_index(m.group(1)) + col_delta
+    row = int(m.group(2)) + row_delta
+    return f"{_index_to_col_letter(col)}{row}"
+
+
+def build_item_name(item: dict) -> str:
+    """Extract a human-readable SKU name from a work item."""
+    fields = item.get("fields", {}) or {}
+    name = (fields.get("name") or item.get("name")
+            or fields.get("title") or item.get("title", ""))
+    item_id = item.get("id", "")
+    return name if name else f"#{item_id}"
+
+
+def build_multi_sku_field_blocks(blk: dict, items: list[dict],
+                                  item_names: list[str],
+                                  field_mapping: dict[str, str]) -> list[dict]:
+    """Build blocks for a field block in multi-SKU mode.
+    Returns: [label_block(label, ""), text_block("SKU1: val1"), text_block("SKU2: val2"), ...]
+    """
+    fk = blk["key"]
+    label = blk.get("label", field_mapping.get(fk, fk))
+    blocks = [FeishuDocClient.label_block(label, "")]
+    for item, sku_name in zip(items, item_names):
+        fields = item.get("fields", {}) or {}
+        raw_value = _get_field(fields, fk)
+        img_urls = _extract_image_urls(raw_value)
+        if img_urls and not resolve_field_display(raw_value):
+            blocks.append(FeishuDocClient.text_block(f"  {sku_name}: (图片)"))
+        else:
+            display = resolve_field_display(raw_value)
+            text = f"  {sku_name}: {display}" if display else f"  {sku_name}: (无)"
+            blocks.append(FeishuDocClient.text_block(text))
+    return blocks
+
+
+def _build_sku_header_row(n: int) -> list[str]:
+    """Build an empty row of N cells for per-SKU column headers."""
+    return [""] * n
+
+
+def _transform_price_table(table_def: dict, items: list[dict],
+                            all_meta_keys: set[str],
+                            item_names: list[str]) -> tuple:
+    """Transform price table (价盘): header + N data rows (one per SKU)."""
+    original_rows = table_def.get("rows", [])
+    if not original_rows:
+        return [], [], {}
+
+    new_rows = []
+    # Header row: keep as-is
+    def _resolve_str(cell):
+        if isinstance(cell, dict):
+            return str(cell.get("value", ""))
+        return str(cell) if cell is not None else ""
+    new_rows.append([_resolve_str(c) for c in original_rows[0]])
+
+    # Data rows: duplicate per SKU, increment sequence number
+    seq = 0
+    for row in original_rows[1:]:
+        for item in items:
+            fields = item.get("fields", {}) or {}
+            new_row = []
+            for ci, cell in enumerate(row):
+                if isinstance(cell, dict):
+                    if "field" in cell:
+                        new_row.append(resolve_cell(cell, fields, all_meta_keys))
+                    elif ci == 0 and "value" in cell:
+                        seq += 1
+                        new_row.append(str(seq))
+                    else:
+                        new_row.append(str(cell.get("value", "")))
+                else:
+                    new_row.append(str(cell) if cell is not None else "")
+            new_rows.append(new_row)
+
+    return new_rows, [], {}
+
+
+def _calc_col_widths(rows: list[list[str]], min_w: int = 80, max_w: int = 400) -> list[int]:
+    """Calculate column widths based on content length."""
+    ncols = max(len(r) for r in rows) if rows else 1
+    widths = []
+    for ci in range(ncols):
+        max_chars = 0
+        for row in rows:
+            if ci < len(row):
+                cell_len = sum(2 if ord(c) > 127 else 1 for c in row[ci])
+                max_chars = max(max_chars, cell_len)
+        px = max_chars * 14 + 30  # ~14px per CJK char, 30px padding
+        widths.append(max(min_w, min(px, max_w)))
+    return widths
+
+
+def _transform_data_table(table_def: dict, items: list[dict],
+                           all_meta_keys: set[str],
+                           item_names: list[str]) -> tuple:
+    """Transform data tables: expand field-reference columns into N columns (one per SKU).
+    产品定位, 产品信息 etc.
+    """
+    original_rows = table_def.get("rows", [])
+    if not original_rows:
+        return [], [], {}
+
+    n = len(items)
+    # Find which columns contain field references
+    field_cols: set[int] = set()
+    for row in original_rows:
+        for ci, cell in enumerate(row):
+            if isinstance(cell, dict) and "field" in cell:
+                field_cols.add(ci)
+
+    new_rows = []
+    # First row: keep labels, expand field columns with SKU name headers
+    first_row = []
+    for ci, cell in enumerate(original_rows[0]):
+        if ci in field_cols:
+            first_row.extend(item_names)
+        else:
+            cval = resolve_cell(cell, {}, all_meta_keys)
+            first_row.append(cval)
+    new_rows.append(first_row)
+
+    # Data rows: keep label cells, expand field values per SKU
+    for row in original_rows[1:]:
+        new_row = []
+        for ci, cell in enumerate(row):
+            if isinstance(cell, dict) and "field" in cell:
+                for item in items:
+                    fields = item.get("fields", {}) or {}
+                    new_row.append(resolve_cell(cell, fields, all_meta_keys))
+            elif isinstance(cell, dict):
+                new_row.append(str(cell.get("value", "")))
+            else:
+                new_row.append(str(cell) if cell is not None else "")
+        new_rows.append(new_row)
+
+    # Calculate column widths
+    col_widths = _calc_col_widths(new_rows)
+    options = {"column_widths": col_widths, "align_center": False,
+               "header_bold": True, "header_back_color": "#F2F3F5"}
+
+    return new_rows, [], options
+
+
+def _transform_visual_table(table_def: dict, items: list[dict],
+                             field_mapping: dict[str, str],
+                             all_meta_keys: set[str],
+                             item_names: list[str]) -> tuple:
+    """Transform visual/image tables: add SKU名称 column, N image rows, shifted cell refs."""
+    original_rows = table_def.get("rows", [])
+    if not original_rows:
+        return [], [], {}
+
+    n = len(items)
+
+    # Find image row indices (contiguous null-value rows after header)
+    image_start = 1
+    image_end = image_start
+    for ri in range(1, len(original_rows)):
+        row = original_rows[ri]
+        if all(cell is None or (isinstance(cell, str) and not cell.strip()) for cell in row):
+            image_end = ri + 1
+        else:
+            break
+
+    # Build new rows
+    new_rows = []
+    # Header: prepend SKU名称
+    header = ["SKU名称"]
+    for cell in original_rows[0]:
+        cval = resolve_cell(cell, {}, all_meta_keys) if isinstance(cell, dict) else str(cell) if cell else ""
+        header.append(cval)
+    new_rows.append(header)
+
+    # Image rows: one per SKU
+    for sku_idx, (item, name) in enumerate(zip(items, item_names)):
+        sku_row = [name]
+        for cell in original_rows[image_start]:
+            sku_row.append("")  # image cells stay empty; filled via image_specs
+        new_rows.append(sku_row)
+
+    # Note rows: kept once, shifted down
+    for ri in range(image_end, len(original_rows)):
+        note_row = [""]  # SKU名称 col empty for notes
+        for cell in original_rows[ri]:
+            cval = resolve_cell(cell, {}, all_meta_keys) if isinstance(cell, dict) else str(cell) if cell else ""
+            note_row.append(cval)
+        new_rows.append(note_row)
+
+    # Transform images specs
+    new_images = []
+    orig_image_row_1based = image_start + 1  # header is row 1, first image row is row 2
+    col_shift = 1  # SKU名称 column added at index 0
+    for image_def in table_def.get("images", []):
+        field_key = image_def.get("field")
+        cell_ref = image_def.get("cell")
+        label = image_def.get("label", field_key)
+        if not field_key or not cell_ref:
+            continue
+        for sku_idx, (item, name) in enumerate(zip(items, item_names)):
+            fields = item.get("fields", {}) or {}
+            raw = _get_field(fields, field_key)
+            clean_url = _extract_clean_download_url(raw)
+            if clean_url and clean_url.startswith("http"):
+                new_cell = _shift_cell_ref(cell_ref, col_shift, sku_idx)
+                new_images.append({
+                    "field": field_key,
+                    "cell": new_cell,
+                    "url": clean_url,
+                    "uuid": _extract_image_uuid(raw),
+                    "label": f"{name}-{label}",
+                    "work_item_id": str(item.get("id", "")),
+                })
+
+    # Transform row_heights
+    new_row_heights = {}
+    for row_num_str, height in (table_def.get("row_heights") or {}).items():
+        ri = int(row_num_str) - 1  # 0-based
+        if ri >= image_start:
+            # Shift note rows down by n-1
+            new_ri = ri + n - (image_end - image_start)
+            new_row_heights[str(new_ri + 1)] = height
+        else:
+            new_row_heights[row_num_str] = height
+    # Add image rows heights
+    orig_img_height = (table_def.get("row_heights") or {}).get(str(orig_image_row_1based), 165)
+    for sku_idx in range(n):
+        new_row_heights[str(orig_image_row_1based + sku_idx)] = orig_img_height
+
+    # Transform merges
+    new_merges = []
+    row_shift = n - (image_end - image_start)
+    for merge_str in table_def.get("merges", []):
+        m = re.match(r'^([A-Z]+)(\d+):([A-Z]+)(\d+)$', merge_str)
+        if m:
+            sc, sr, ec, er = m.groups()
+            start_row, end_row = int(sr), int(er)
+            # Merge is on image rows or note rows?
+            if start_row >= orig_image_row_1based and end_row < orig_image_row_1based + (image_end - image_start):
+                pass  # skip image-row merges; each SKU row stands alone
+            else:
+                ns = start_row + row_shift
+                ne = end_row + row_shift
+                new_merges.append(
+                    f"{_index_to_col_letter(_col_letter_to_index(sc) + col_shift)}{ns}"
+                    f":{_index_to_col_letter(_col_letter_to_index(ec) + col_shift)}{ne}"
+                )
+    # Also merge notes row if merge_last_row
+    if table_def.get("merge_last_row") and new_rows:
+        col_count = max(len(r) for r in new_rows)
+        last_row = len(new_rows)
+        new_merges.append(f"A{last_row}:{_index_to_col_letter(col_count)}{last_row}")
+
+    # Build options
+    options = {}
+    if new_row_heights:
+        options["row_heights"] = new_row_heights
+    col_widths = table_def.get("column_widths")
+    # Prepend SKU名称 column width
+    orig_cols = len(original_rows[0]) if original_rows else 1
+    if isinstance(col_widths, int):
+        options["column_widths"] = [100] + [col_widths] * orig_cols
+    elif isinstance(col_widths, list):
+        options["column_widths"] = [100] + list(col_widths)
+    else:
+        options["column_widths"] = [100] + [120] * orig_cols
+    if new_merges:
+        options["merges"] = new_merges
+    options["header_bold"] = True
+    options["header_back_color"] = "#F2F3F5"
+    options["align_center"] = True
+
+    return new_rows, new_images, options
+
+
+def transform_blocks_for_multi_sku(
+    blocks: list[dict], items: list[dict],
+    field_mapping: dict[str, str],
+    all_meta_keys: set[str],
+    item_names: list[str],
+) -> list[dict]:
+    """Transform template block_list for multi-SKU rendering.
+    Returns transformed blocks with private keys _blocks, _rows, _image_specs, _table_options.
+    """
+    result: list[dict] = []
+    for blk in blocks:
+        btype = blk.get("type", "")
+        tb = dict(blk)  # shallow copy
+
+        if btype in ("h1", "h2", "text", "description", "divider", "empty", "callout"):
+            tb["_blocks"] = [build_blocks_from_item(
+                items[0] if items else {}, {"blocks": [blk]}, field_mapping)[0]]
+
+        elif btype == "missing_field":
+            tb["_blocks"] = [FeishuDocClient.missing_field_block(blk["label"])]
+
+        elif btype == "field":
+            fk = blk.get("key", "")
+            if fk == "field_1b4e81":
+                # 产品手册是通用文件，只取第一个 SKU，保留超链接
+                tb["_blocks"] = build_blocks_from_item(
+                    items[0], {"blocks": [blk]}, field_mapping)
+            else:
+                tb["_blocks"] = build_multi_sku_field_blocks(blk, items, item_names, field_mapping)
+
+        elif btype in ("table", "sheet_table"):
+            is_visual = blk.get("visual_table", False) or bool(blk.get("images"))
+            if is_visual:
+                rows, img_specs, opts = _transform_visual_table(
+                    blk, items, field_mapping, all_meta_keys, item_names)
+                tb["_rows"] = rows
+                tb["_image_specs"] = img_specs
+                tb["_table_options"] = opts
+            else:
+                # Check if price table: first row has "序号"
+                is_price = False
+                for cell in blk.get("rows", [[]])[0]:
+                    if isinstance(cell, dict) and cell.get("value") == "序号":
+                        is_price = True
+                        break
+                if is_price:
+                    rows, img_specs, opts = _transform_price_table(
+                        blk, items, all_meta_keys, item_names)
+                else:
+                    rows, img_specs, opts = _transform_data_table(
+                        blk, items, all_meta_keys, item_names)
+                tb["_rows"] = rows
+                tb["_image_specs"] = img_specs
+                tb["_table_options"] = opts
+
+        elif btype == "quote_container":
+            tb["content"] = blk["content"]
+
+        result.append(tb)
+    return result
+
+
 def list_available_templates(templates_data: dict):
     templates = templates_data.get("templates", [])
     if not templates:
@@ -730,6 +1092,8 @@ def main():
     parser.add_argument("--work-item-type", "-w",
                         help="工作项类型 (story/issue/version)")
     parser.add_argument("--ids", "-i", help="工作项 ID，逗号分隔")
+    parser.add_argument("--multi-sku", action="store_true",
+                        help="多 SKU 模式：所有 SKU 合并到一篇文档，各章节对比陈列")
     parser.add_argument("--doc-id", default=None,
                         help="复用并覆盖写入已有飞书 docx 文档 ID（仅支持单个工作项）")
     parser.add_argument("--config", "-c", default=None, help="配置文件路径")
@@ -827,7 +1191,7 @@ def main():
     if not items:
         logger.warning("未找到任何工作项")
         sys.exit(0)
-    if args.doc_id and len(items) != 1:
+    if args.doc_id and len(items) != 1 and not args.multi_sku:
         logger.error("--doc-id 覆盖模式仅支持单个工作项")
         sys.exit(1)
 
@@ -846,6 +1210,11 @@ def main():
                 template_fields.add(fk[0])
             else:
                 template_fields.add(fk)
+    # 对于 block_list 模板，也收集 block 中的 field key 用于映射
+    if template.get("format") == "block_list":
+        for blk in template.get("blocks", []):
+            if blk.get("type") == "field" and "key" in blk:
+                template_fields.add(blk["key"])
     field_mapping = {k: v for k, v in field_mapping.items()
                      if k in template_fields}
 
@@ -865,86 +1234,75 @@ def main():
     is_block_format = template.get("format") == "block_list"
 
     docs = []
-    for item in items:
-        try:
-            fields = item.get("fields", {}) or {}
-            item_id = item.get("id", "")
-            item_title = (fields.get("name") or item.get("name")
-                          or fields.get("title") or item.get("title", "") or "无标题")
 
-            doc_title = title_template.format(
-                work_item_type=work_item_type,
-                id=item_id,
-                title=item_title,
-                item_name=item_title,
-            )
+    if args.multi_sku:
+        # ── Multi-SKU 模式：一篇文档对比所有 SKU ──────────────
+        item_names = [build_item_name(it) for it in items]
+        # 以品牌名称作为标题；缺少品牌时使用中性标题
+        first_fields = items[0].get("fields", {}) or {}
+        brand = resolve_field_display(first_fields.get("field_16b2a6", "")) or ""
+        brand_part = brand.strip() if brand.strip() else "多SKU"
+        doc_title = "%s - 报店资料" % brand_part
+        logger.info("多 SKU 模式，文档标题: %s", doc_title)
 
-            if args.doc_id:
-                doc_id = args.doc_id
-                logger.info("复用已有文档并覆盖内容: %s", doc_id)
-                doc_client.clear_document(doc_id)
-            else:
-                doc_id = doc_client.create_document(doc_title, folder_token)
+        if args.doc_id:
+            doc_id = args.doc_id
+            logger.info("复用已有文档并覆盖内容: %s", doc_id)
+            doc_client.clear_document(doc_id)
+        else:
+            doc_id = doc_client.create_document(doc_title, folder_token)
 
-            if is_block_format:
-                # 新版：逐块处理，表格插入到正确位置
-                # 构建有效字段 key 集合（来自 meta）
-                all_meta_keys = set(meta_idx.keys())
-                block_list = template.get("blocks", [])
-                batch: list[dict] = []
-                for idx, blk in enumerate(block_list):
-                    btype = blk.get("type", "")
-                    if btype in ("table", "sheet_table"):
-                        # 先刷入当前批次
-                        if batch:
-                            doc_client.add_blocks(doc_id, doc_id, batch)
-                            batch = []
-                        # 再插入表格
-                        table_rows = build_sheet_table_rows(
-                            blk, fields, field_mapping, all_meta_keys)
-                        if table_rows:
-                            image_specs = build_sheet_table_image_specs(blk, fields)
-                            table_options = build_sheet_table_options(blk, table_rows)
-                            doc_client.insert_sheet_table(
-                                doc_id, doc_id, table_rows,
-                                table_options=table_options,
-                                image_specs=image_specs,
-                                project_key=project_key_for_img,
-                                work_item_id=str(item_id),
-                                work_item_type=work_item_type,
-                            )
-                    elif btype == "quote_container":
-                        # 需要两步 API 交互：先创建容器，再添加子 block
-                        if batch:
-                            doc_client.add_blocks(doc_id, doc_id, batch)
-                            batch = []
-                        doc_client.insert_quote_with_text(doc_id, doc_id, blk["content"])
-                    else:
-                        built = build_blocks_from_item(
-                            item, {"blocks": [blk]}, field_mapping)
-                        batch.extend(built)
-                # 刷入最后一批
-                if batch:
-                    doc_client.add_blocks(doc_id, doc_id, batch)
-            else:
-                # 旧版兼容
-                blocks = build_blocks_from_sections(
-                    item, template, field_mapping, color_map)
-                doc_client.add_blocks(doc_id, doc_id, blocks)
+        if is_block_format:
+            all_meta_keys = set(meta_idx.keys())
+            transformed = transform_blocks_for_multi_sku(
+                template.get("blocks", []), items, field_mapping,
+                all_meta_keys, item_names)
+            batch: list[dict] = []
+            for blk in transformed:
+                btype = blk.get("type", "")
+                if btype in ("table", "sheet_table"):
+                    if batch:
+                        doc_client.add_blocks(doc_id, doc_id, batch)
+                        batch = []
+                    table_rows = blk.get("_rows", [])
+                    if table_rows:
+                        image_specs = blk.get("_image_specs", [])
+                        table_options = blk.get("_table_options", {})
+                        doc_client.insert_sheet_table(
+                            doc_id, doc_id, table_rows,
+                            table_options=table_options,
+                            image_specs=image_specs,
+                            project_key=project_key_for_img,
+                            work_item_id=str(items[0].get("id", "")),
+                            work_item_type=work_item_type,
+                        )
+                elif btype == "quote_container":
+                    if batch:
+                        doc_client.add_blocks(doc_id, doc_id, batch)
+                        batch = []
+                    doc_client.insert_quote_with_text(doc_id, doc_id, blk["content"])
+                else:
+                    built = blk.get("_blocks", [])
+                    batch.extend(built)
+            if batch:
+                doc_client.add_blocks(doc_id, doc_id, batch)
 
-            doc_url = f"https://bytedance.feishu.cn/docx/{doc_id}"
-            logger.info("文档生成完成: %s", doc_url)
+        doc_url = f"https://bytedance.feishu.cn/docx/{doc_id}"
+        logger.info("文档生成完成: %s", doc_url)
 
-            # 图片嵌入：扫描所有字段中的图片 URL 并嵌入到文档末尾
-            import shutil
-            has_meegle = (
-                shutil.which("meegle")
-                or os.path.exists(os.path.expandvars(
-                    r"%USERPROFILE%\.codex\skills\meegle\bin\meegle.exe"))
-                or os.path.exists("/home/gaojia/.claude/skills/meegle/meegle-cli")
-            )
-            if has_meegle and template.get("append_unmapped_images", False):
-                embed_count = 0
+        # 嵌入所有 SKU 的 unmapped 图片
+        import shutil
+        has_meegle = (
+            shutil.which("meegle")
+            or os.path.exists(os.path.expandvars(
+                r"%USERPROFILE%\.codex\skills\meegle\bin\meegle.exe"))
+            or os.path.exists("/home/gaojia/.claude/skills/meegle/meegle-cli")
+        )
+        if has_meegle and template.get("append_unmapped_images", False):
+            embed_count = 0
+            for item in items:
+                fields = item.get("fields", {}) or {}
+                item_id = item.get("id", "")
                 for fk in fields:
                     if fk in template_image_fields:
                         continue
@@ -952,17 +1310,117 @@ def main():
                     clean_url = _extract_clean_download_url(raw)
                     if clean_url and clean_url.startswith("http"):
                         label = field_mapping.get(fk, fk)
-                        logger.info("正在嵌入图片字段 '%s' ...", label)
+                        logger.info("正在嵌入图片字段 '%s' (SKU #%s)...", label, item_id)
                         _embed_image_field(
                             doc_client, doc_id,
                             project_key_for_img, item_id,
                             label, clean_url)
                         embed_count += 1
-                if embed_count > 0:
-                    logger.info("本文档共嵌入 %d 张图片", embed_count)
-            docs.append((item_id, doc_url))
-        except Exception as e:
-            logger.error("生成文档失败 (item %s): %s", item.get("id"), e)
+            if embed_count > 0:
+                logger.info("本文档共嵌入 %d 张图片", embed_count)
+
+        docs.append(("multi_sku", doc_url))
+
+    else:
+        # ── 单 SKU 模式：每个工作项生成独立文档 ──────────────
+        for item in items:
+            try:
+                fields = item.get("fields", {}) or {}
+                item_id = item.get("id", "")
+                item_title = (fields.get("name") or item.get("name")
+                              or fields.get("title") or item.get("title", "") or "无标题")
+
+                doc_title = title_template.format(
+                    work_item_type=work_item_type,
+                    id=item_id,
+                    title=item_title,
+                    item_name=item_title,
+                )
+
+                if args.doc_id:
+                    doc_id = args.doc_id
+                    logger.info("复用已有文档并覆盖内容: %s", doc_id)
+                    doc_client.clear_document(doc_id)
+                else:
+                    doc_id = doc_client.create_document(doc_title, folder_token)
+
+                if is_block_format:
+                    # 新版：逐块处理，表格插入到正确位置
+                    # 构建有效字段 key 集合（来自 meta）
+                    all_meta_keys = set(meta_idx.keys())
+                    block_list = template.get("blocks", [])
+                    batch: list[dict] = []
+                    for idx, blk in enumerate(block_list):
+                        btype = blk.get("type", "")
+                        if btype in ("table", "sheet_table"):
+                            # 先刷入当前批次
+                            if batch:
+                                doc_client.add_blocks(doc_id, doc_id, batch)
+                                batch = []
+                            # 再插入表格
+                            table_rows = build_sheet_table_rows(
+                                blk, fields, field_mapping, all_meta_keys)
+                            if table_rows:
+                                image_specs = build_sheet_table_image_specs(blk, fields)
+                                table_options = build_sheet_table_options(blk, table_rows)
+                                doc_client.insert_sheet_table(
+                                    doc_id, doc_id, table_rows,
+                                    table_options=table_options,
+                                    image_specs=image_specs,
+                                    project_key=project_key_for_img,
+                                    work_item_id=str(item_id),
+                                    work_item_type=work_item_type,
+                                )
+                        elif btype == "quote_container":
+                            # 需要两步 API 交互：先创建容器，再添加子 block
+                            if batch:
+                                doc_client.add_blocks(doc_id, doc_id, batch)
+                                batch = []
+                            doc_client.insert_quote_with_text(doc_id, doc_id, blk["content"])
+                        else:
+                            built = build_blocks_from_item(
+                                item, {"blocks": [blk]}, field_mapping)
+                            batch.extend(built)
+                    # 刷入最后一批
+                    if batch:
+                        doc_client.add_blocks(doc_id, doc_id, batch)
+                else:
+                    # 旧版兼容
+                    blocks = build_blocks_from_sections(
+                        item, template, field_mapping, color_map)
+                    doc_client.add_blocks(doc_id, doc_id, blocks)
+
+                doc_url = f"https://bytedance.feishu.cn/docx/{doc_id}"
+                logger.info("文档生成完成: %s", doc_url)
+
+                # 图片嵌入：扫描所有字段中的图片 URL 并嵌入到文档末尾
+                import shutil
+                has_meegle = (
+                    shutil.which("meegle")
+                    or os.path.exists(os.path.expandvars(
+                        r"%USERPROFILE%\.codex\skills\meegle\bin\meegle.exe"))
+                    or os.path.exists("/home/gaojia/.claude/skills/meegle/meegle-cli")
+                )
+                if has_meegle and template.get("append_unmapped_images", False):
+                    embed_count = 0
+                    for fk in fields:
+                        if fk in template_image_fields:
+                            continue
+                        raw = fields[fk]
+                        clean_url = _extract_clean_download_url(raw)
+                        if clean_url and clean_url.startswith("http"):
+                            label = field_mapping.get(fk, fk)
+                            logger.info("正在嵌入图片字段 '%s' ...", label)
+                            _embed_image_field(
+                                doc_client, doc_id,
+                                project_key_for_img, item_id,
+                                label, clean_url)
+                            embed_count += 1
+                    if embed_count > 0:
+                        logger.info("本文档共嵌入 %d 张图片", embed_count)
+                docs.append((item_id, doc_url))
+            except Exception as e:
+                logger.error("生成文档失败 (item %s): %s", item.get("id"), e)
 
     print("\n" + "=" * 60)
     print("文档生成完成!")

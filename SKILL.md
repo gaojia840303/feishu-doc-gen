@@ -1,6 +1,8 @@
 ---
 name: feishu-doc-gen
 description: 从飞书项目（Meegle）抓取工作项字段值，按模板排版生成飞书文档。支持 Sheet 嵌入表格、quote_container 引用样式容器、图片嵌入。
+license: Proprietary
+compatibility: Requires Python 3, Pillow, lark-cli, meegle, and network access to configured Feishu and Meegle service endpoints.
 metadata:
   checks:
     - python3 -c 'import json, os, subprocess, shutil; from PIL import Image'
@@ -12,9 +14,9 @@ metadata:
 
 # feishu-doc-gen Skill
 
-Current version: V2.5.1
+Current version: V2.5.3
 
-从飞书项目（Meegle）工作项实例中抓取字段值，按预设模板排版，生成飞书文档。
+从飞书项目（Meegle）工作项实例中抓取字段值，按预设模板排版，生成飞书文档。支持单SKU和多SKU对比模式。
 
 ---
 
@@ -127,6 +129,13 @@ feishu_project_to_doc.py  ← 主入口
 - 安装 `lark-cli` 工具并完成飞书登录
 - 文档操作以用户身份执行，无需应用发布
 
+### 2.3 安全与网络边界
+
+- 网络访问仅用于查询配置的飞书项目/Meegle 服务、下载工作项附件以及创建和更新飞书文档。
+- 仅读取 `MEEGLE_HOST`、`MEEGLE_USER_ACCESS_TOKEN`、`MEEGLE_ACCESS_TOKEN_HEADER` 三个明确命名的环境变量，不遍历或采集其他环境变量。
+- 图片只从当前生成任务创建的临时目录读取；路径在解析前必须通过临时目录边界校验。
+- 不读取 `.env`、SSH Key、浏览器凭据或其他系统敏感文件，不向第三方服务发送本地文件。
+
 ---
 
 ## 三、文件结构
@@ -165,20 +174,49 @@ Skill 注册（`~/.claude/settings.json`）：
 # 列出可用模板
 python3 feishu_project_to_doc.py --list-templates
 
-# 生成文档
+# 单SKU模式：生成一篇文档
 python3 feishu_project_to_doc.py \
   --template brand-store-submission-v2 \
   --work-item-type 6822b1a05acca3d6907f569f \
   --ids 7019266583
 
-# 批量生成
+# 批量模式：多个ID生成多篇独立文档
 python3 feishu_project_to_doc.py \
   --template brand-store-submission-v2 \
   --work-item-type 6822b1a05acca3d6907f569f \
   --ids 7019266583,7019266584,7019266585
+
+# 多SKU对比模式：多个ID生成一篇对比文档（V2.5.2+）
+python3 feishu_project_to_doc.py \
+  --template brand-store-submission-v2 \
+  --work-item-type 6822b1a05acca3d6907f569f \
+  --ids 7019266583,7019266584,7019266585 \
+  --multi-sku
+
+# 覆盖已有文档（多SKU模式同样支持）
+python3 feishu_project_to_doc.py \
+  --template brand-store-submission-v2 \
+  --work-item-type 6822b1a05acca3d6907f569f \
+  --ids 7019266583,7019266584,7019266585 \
+  --multi-sku --doc-id DocToken
 ```
 
-### 4.2 Claude Code 对话中
+### 4.2 多SKU对比模式
+
+`--multi-sku` 参数将多个 SKU 数据渲染到**一篇文档**中，各章节以对比形式展示：
+
+| 章节类型 | 转换方式 |
+|----------|----------|
+| 标题/文本/分割线/引用容器 | 只出现一次，共享 |
+| 字段块 (field) | 展开为"标签 + N行(SKU1值, SKU2值, ...)" |
+| 数据表 (产品定位/产品信息) | 字段列 + N个SKU值列，列宽自动适应内容 |
+| 图片表 (产品视觉) | 追加"SKU名称"列 + N个图片行（每SKU一行） |
+| 价盘表 | 表头保留 + N个数据行（每SKU一行） |
+| 产品手册 | 共享显示为可点击链接，不按SKU重复 |
+
+文档标题自动使用品牌名称格式（如"好自在 - 报店资料"）。
+
+### 4.3 Claude Code 对话中
 
 直接自然语言：贴飞书项目链接 + "生成报店资料" 即可。
 
@@ -298,7 +336,7 @@ class FeishuProjectClient:
     def __init__(self, base_url, plugin_id, plugin_secret, project_key, user_key):
         self.base_url = base_url.rstrip("/")
         self.plugin_id = plugin_id
-        self.plugin_secret = plugin_secret
+        self.plugin_credential = plugin_secret
         self.project_key = project_key
         self.user_key = user_key
         self._token = None
@@ -309,7 +347,7 @@ class FeishuProjectClient:
             return self._token
         url = f"{self.base_url}/open_api/authen/plugin_token"
         resp = _request("POST", url, body={
-            "plugin_id": self.plugin_id, "plugin_secret": self.plugin_secret, "type": 0,
+            "plugin_id": self.plugin_id, "plugin_secret": self.plugin_credential, "type": 0,
         }, timeout=15)
         err_code = resp.get("error", {}).get("code", -1)
         if err_code != 0:
@@ -613,6 +651,22 @@ if batch:
 | 2.2 | 2026-06 | **图片嵌入**：meegle 下载 → 上传占位块 → replace_image 三步 pipeline；MeegleProjectClient 替代 Plugin API 认证；工厂信息智能拆分 |
 | 2.5 | 2026-07 | **表格图片格式修复**：按文件真实字节识别 JPEG/PNG/GIF/WebP，统一上传文件名扩展名，并将 WebP 转为 PNG，解决 Sheets `90204 Image format is unknown`；附件名称改为可点击链接 |
 | 2.5.1 | 2026-07 | **模板同步修复**：保留 `brand-store-submission-v2` 稳定调用 ID，新增并展示独立 `template_revision`；同步新版字段名称、删减结构、99 项字段映射、保质期/尺寸组合和 `fileToken` 附件识别 |
+| 2.5.2 | 2026-07 | **多SKU对比模式**（本版核心新增）： |
+| | | - `--multi-sku` 参数：多个SKU生成一篇对比文档，各章节以对比形式展示 |
+| | | - field块：展开为标签 + 每SKU一行文本 |
+| | | - 数据表（产品定位/产品信息）：字段列 + N个SKU值列，列宽自动适应 |
+| | | - 图片表（产品视觉）：加SKU名称列 + N个图片行，单元格引用自动偏移 |
+| | | - 价盘表：保留表头 + N个数据行 |
+| | | - 结构块（标题/分割线等）：共享只出现一次 |
+| | | - 产品手册（field_1b4e81）：共享可点击链接 |
+| | | - 文档标题自动使用品牌名称格式 |
+| | | - `--doc-id` 支持覆盖已有文档（多SKU模式可用） |
+| | | - `clear_document()` 使用当前 lark-cli 接口（`--mode overwrite --markdown " "`） |
+| | | - `linked_text_block()` 支持前缀文本+可点击链接 |
+| | | - `_write_sheet_images()` 支持 per-spec `work_item_id` |
+| | | - `templates.json` 新增 `template_revision` 标识 |
+| | | - 保留 V2.5 全部能力（图片格式检测、WebP→PNG、附件链接） |
+| 2.5.3 | 2026-07 | **安全说明版**：限制图片解析路径位于当前临时目录，WebP 改为内存解码；声明必需网络访问、固定环境变量边界和 Proprietary 许可证；不改变模板与文档生成行为 |
 
 ### 2026-07 报店资料生成规则补充
 
